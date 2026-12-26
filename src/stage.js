@@ -2,19 +2,19 @@
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+import { loadRoom } from './room.js';
 
 export const SQUARE = 0.05795;
 export const TABLE_Y = 1.004;
 export const BOARD_Y = TABLE_Y + 0.0171;
 
-const asset = (id) => `/assets/${id}/model.gltf`;
+const asset = (id) => `./scans/${id}/model.gltf`;
 /** Rooms are real photographed spaces. `yaw` turns the room, `balance` is the camera's white balance. */
 export const ROOMS = {
-  sunset: { label: 'Sunset deck', hdr: 'aft_lounge', yaw: 1.57, exposure: 1.55, balance: [1, 1, 1] },
-  parlour: { label: 'Green parlour', hdr: 'anniversary_lounge', yaw: 0, exposure: 1.4, balance: [0.97, 1, 1.08] },
-  lounge: { label: 'Country lounge', hdr: 'lythwood_lounge', yaw: 1.57, exposure: 1.2, balance: [1, 0.96, 1.12] },
-  candles: { label: 'Candlelight', hdr: 'fireplace', yaw: 0, exposure: 3, balance: [0.95, 1, 1.35], env: 0.07, candles: true },
+  sunset: { label: 'Sunset deck', photo: 'aft_lounge', yaw: 1.57, exposure: 1.55, balance: [1, 1, 1] },
+  parlour: { label: 'Green parlour', photo: 'anniversary_lounge', yaw: 0, exposure: 1.4, balance: [0.97, 1, 1.08] },
+  lounge: { label: 'Country lounge', photo: 'lythwood_lounge', yaw: 1.57, exposure: 1.2, balance: [1, 0.96, 1.12] },
+  candles: { label: 'Candlelight', photo: 'fireplace', yaw: 0, exposure: 3, balance: [0.95, 1, 1.35], env: 0.07, candles: true },
 };
 
 export function squarePosition(square, out = new THREE.Vector3()) {
@@ -156,7 +156,6 @@ export class Stage {
     sun.target.position.set(0, TABLE_Y, 0);
     this.scene.add(sun, sun.target);
     this.loader = new GLTFLoader();
-    this.hdr = new HDRLoader();
     this.environments = new Map();
     this.prototypes = {};
     /** Rasterizer material to path tracer material. */
@@ -168,7 +167,7 @@ export class Stage {
     let done = 0;
     const models = Object.fromEntries(await Promise.all(ids.map(async (id) => {
       const { scene } = await this.loader.loadAsync(asset(id));
-      onProgress(++done / (ids.length + 1));
+      onProgress(++done / ids.length);
       return [id, scene];
     })));
     await this.#lighten(Object.values(models));
@@ -291,7 +290,7 @@ export class Stage {
   async setRoom(id) {
     const room = ROOMS[id];
     if (!this.environments.has(id)) {
-      const texture = await this.hdr.loadAsync(`/assets/hdri/${room.hdr}.hdr`);
+      const texture = await loadRoom(`./scans/rooms/${room.photo}`);
       texture.mapping = THREE.EquirectangularReflectionMapping;
       const light = splitLight(texture);
       this.environments.set(id, { texture: this.compact ? halved(texture) : texture, ...light });

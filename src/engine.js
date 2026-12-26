@@ -13,7 +13,7 @@ export class Engine {
   #queue = Promise.resolve();
 
   constructor() {
-    this.worker = new Worker('/engine/stockfish-19-lite-single.js');
+    this.worker = new Worker('./engine/stockfish-19-lite-single.js');
     this.worker.onmessage = ({ data }) => this.#read(String(data));
     this.worker.onerror = (e) => console.error('Stockfish failed', e.message);
     this.#queue = this.#ask('uci', 'uciok');

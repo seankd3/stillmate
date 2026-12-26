@@ -68,7 +68,7 @@ export class View extends THREE.EventDispatcher {
       if (i) await new Promise((r) => setTimeout(r, 600));
       adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);
     }
-    if (!adapter) throw new Error('This game needs WebGPU. Try a current Chrome or Edge with hardware acceleration on.');
+    if (!adapter) throw Object.assign(new Error('Stillmate needs a computer with a graphics card and a browser with WebGPU. Try a current Chrome or Edge with hardware acceleration on.'), { unsupported: true });
     const renderer = this.renderer = new THREE.WebGPURenderer({ canvas, antialias: false, trackTimestamp: true, powerPreference: 'high-performance' });
     await renderer.init();
     renderer.backend.device.addEventListener('uncapturederror', ({ error }) => {
@@ -92,7 +92,7 @@ export class View extends THREE.EventDispatcher {
     tracer.targetFrameTime = 26;
     tracer.setBVHWorker(GenerateMeshBVHWorker);
     const denoiser = (file) => {
-      const d = new OIDNDenoiser({ initUNetFromURL, auxWeightsUrl: `/oidn/${file}.tza` });
+      const d = new OIDNDenoiser({ initUNetFromURL, auxWeightsUrl: `./oidn/${file}.tza` });
       d.addEventListener('error', ({ error }) => console.error('Denoiser failed', error));
       return d;
     };

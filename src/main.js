@@ -15,8 +15,8 @@ const NAMES = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: '
 const params = new URLSearchParams(location.search);
 
 const store = {
-  read() { try { return JSON.parse(localStorage.getItem('marble-chess')) ?? {}; } catch { return {}; } },
-  write(value) { try { localStorage.setItem('marble-chess', JSON.stringify(value)); } catch { /* private window */ } },
+  read() { try { return JSON.parse(localStorage.getItem('stillmate')) ?? {}; } catch { return {}; } },
+  write(value) { try { localStorage.setItem('stillmate', JSON.stringify(value)); } catch { /* private window */ } },
 };
 const saved = store.read();
 const settings = { side: 'w', level: 1, room: 'sunset', sound: true, ...saved.settings };
@@ -55,7 +55,7 @@ body.classList.add('setup');
 const DAY = 864e5;
 const memory = { get: (box, key) => { try { return box().getItem(key); } catch { return null; } }, set: (box, key, value) => { try { box().setItem(key, value); return true; } catch { return false; } } };
 const local = () => localStorage, session = () => sessionStorage;
-const compact = params.has('compact') || Date.now() - Number(memory.get(local, 'marble-chess-tight')) < DAY;
+const compact = params.has('compact') || matchMedia('(pointer: coarse)').matches || Date.now() - Number(memory.get(local, 'stillmate-tight')) < DAY;
 const resuming = memory.get(session, 'resume') === '1';
 memory.set(session, 'resume', '');
 const stage = new Stage({ compact });
@@ -66,7 +66,7 @@ view.addEventListener('full', () => {
   if (full) return;
   full = true;
   view.destroy();
-  if (!compact && memory.set(local, 'marble-chess-tight', Date.now())) {
+  if (!compact && memory.set(local, 'stillmate-tight', Date.now())) {
     if (started && !body.classList.contains('setup')) memory.set(session, 'resume', '1');
     setTimeout(() => location.reload(), 1200);
     return;
@@ -280,7 +280,7 @@ $('#light').oninput = (e) => view.setBrightness(2 ** +e.target.value);
 $('#leave').onclick = () => setPhoto(false);
 $('#save').onclick = async () => {
   const url = URL.createObjectURL(await view.photograph());
-  Object.assign(document.createElement('a'), { href: url, download: 'marble-chess.png' }).click();
+  Object.assign(document.createElement('a'), { href: url, download: 'stillmate.png' }).click();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 };
 $('#tools').onclick = (e) => { const act = e.target.dataset.act; if (act) { actions[act](); canvas.focus(); } };
@@ -418,7 +418,7 @@ addEventListener('keydown', (e) => {
 async function main() {
   await view.init(canvas);
   engine = new Engine();
-  await Promise.all([stage.load(), document.fonts.ready]);
+  await Promise.all([stage.load((part) => { $('#loading').textContent = `Setting the table… ${Math.round(part * 100)}%`; }), document.fonts.ready]);
   marks = new Marks(view);
   pieces = new Pieces(stage, view);
   resize();
@@ -455,4 +455,8 @@ async function main() {
 }
 // a saved game waits for the engine only after the player asks to go back to it
 $('#resume').addEventListener('click', () => { if (settings.side !== 'both' && chess.turn() !== settings.side && !thinking) sync().catch(fault); });
-main().catch(fault);
+main().catch((error) => {
+  body.classList.toggle('unsupported', Boolean(error.unsupported));
+  $('#loading').hidden = true;
+  fault(error);
+});
