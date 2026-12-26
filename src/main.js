@@ -266,6 +266,7 @@ const blurToStop = (v) => 16 * (1.6 / 16) ** v;
 function setPhoto(on) {
   body.classList.toggle('photo', on);
   $('#photo').hidden = !on;
+  saving = false;
   if (selected) select(null);
   if (on) { cursor = null; marks.show([]); } else remark();
   camera.fStop = on ? blurToStop(+$('#aperture').value) : 9;
@@ -278,11 +279,24 @@ function setPhoto(on) {
 $('#aperture').oninput = (e) => { camera.fStop = blurToStop(+e.target.value); view.touch(); };
 $('#light').oninput = (e) => view.setBrightness(2 ** +e.target.value);
 $('#leave').onclick = () => setPhoto(false);
-$('#save').onclick = async () => {
+/** Samples in the picture on screen, or 0 while it is still a quick stand-in. */
+const developed = () => (view.moved || view.traceDirty || view.fade < 1 ? 0 : view.developed);
+const SHARP = 32; // clean enough to keep
+let saving = false;
+$('#save').onclick = () => { saving = !saving; };
+async function savePicture() {
+  saving = false;
   const url = URL.createObjectURL(await view.photograph());
   Object.assign(document.createElement('a'), { href: url, download: 'stillmate.png' }).click();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
-};
+}
+const put = (element, text) => { if (element.textContent !== text) element.textContent = text; };
+function photoFrame() {
+  const samples = developed();
+  put($('#quality'), samples === 512 ? 'Fully developed' : samples ? `Developing, ${samples} of 512` : 'Developing');
+  put($('#save'), saving ? 'Saving when sharp' : 'Save picture');
+  if (saving && samples >= SHARP) savePicture().catch(fault);
+}
 $('#tools').onclick = (e) => { const act = e.target.dataset.act; if (act) { actions[act](); canvas.focus(); } };
 
 function openMenu() {
@@ -435,7 +449,6 @@ async function main() {
   await pieces.arrange(chess.history({ verbose: true }), { instant: true });
   view.setRoom(await stage.setRoom(settings.room));
   await view.rebuild();
-  view.addEventListener('picture', ({ samples, last }) => { $('#quality').textContent = last ? 'Fully developed' : `Developing, ${samples} of 512`; });
   describe();
   $('#resume').hidden = !started;
   if (params.has('play') || (resuming && started)) { body.classList.remove('setup'); fly(VIEWS[+params.get('view') || 0](), 0); if (started) sync({ instant: true }); }
@@ -449,6 +462,7 @@ async function main() {
     if (!flight) controls.update();
     pieces.frame(now, dt);
     view.frame();
+    if (body.classList.contains('photo')) photoFrame();
     if (!shown) { shown = true; body.classList.remove('loading'); }
   });
   if (import.meta.env.DEV) window.game = { view, stage, pieces, camera, controls, get chess() { return chess; }, setPhoto, fly, focus, settings };

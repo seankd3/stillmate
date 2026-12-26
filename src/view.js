@@ -373,7 +373,6 @@ export class View extends THREE.EventDispatcher {
     // the very first picture also waits for shaders to compile, so it says nothing about speed
     if (this.rung === 0 && this.warm) this.slow = performance.now() - this.traceStart > SLOW_MS && this.budget > LEAST_PIXELS;
     this.warm = true;
-    this.dispatchEvent({ type: 'picture', samples: this.developed, last: this.rung === LADDER.length - 1 });
     if (this.rung < LADDER.length - 1) this.#setRung(this.rung + 1);
     else this.finished = true;
   }
