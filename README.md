@@ -7,7 +7,7 @@ photographed room, soaking into the marble and reflecting in the polish.
 npm install
 npm run assets   # about 200 MB of CC0 scans from Poly Haven
 npm run build
-npm start        # http://127.0.0.1:4390
+npm start        # http://127.0.0.1:4390, or scripts/play.sh for its own window
 ```
 
 Needs a browser with WebGPU and a graphics card with about 2 GB free. With less, it switches to smaller textures.
@@ -15,7 +15,7 @@ Needs a browser with WebGPU and a graphics card with about 2 GB free. With less,
 ## Controls
 
 Click or drag a piece. Drag the table to look around, scroll to zoom. Arrow keys and Enter also play.
-U take back, H hint, V view, R room, P photo mode, M sound, N or Esc menu.
+U take back, H hint, V view, R room, P photo mode (click to focus), M sound, N or Esc menu.
 
 ## How the picture is made
 

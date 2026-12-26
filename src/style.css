@@ -12,12 +12,15 @@ button:hover { color: var(--amber); }
 [hidden] { display: none !important; }
 
 #status, #moves, #tools, #photo { position: fixed; text-shadow: 0 1px 2px #000c, 0 0 14px #000a; transition: opacity .5s; }
+body::after { content: ''; position: fixed; inset: 0 0 auto; height: 150px; background: linear-gradient(#0009, #0000); pointer-events: none; transition: opacity .5s; }
+body:is(.setup, .photo)::after { opacity: 0; }
+#status, #moves { z-index: 1; }
 #status { left: 28px; top: 22px; display: grid; }
 #turn { font-size: 26px; font-weight: 500; line-height: 1.15; }
-#detail { color: var(--quiet); }
+#detail { color: var(--ivory); }
 #tools { left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; padding: 40px 16px 14px; background: linear-gradient(#0000, #000a); }
 #tools button[aria-pressed=false] { text-decoration: line-through; color: var(--quiet); }
-#moves { right: 28px; top: 22px; margin: 0; padding: 0; list-style: none; max-height: 45vh; overflow: hidden auto; scrollbar-width: none; font-variant-numeric: tabular-nums; }
+#moves { right: 28px; top: 22px; margin: 0; padding: 0; list-style: none; max-height: 143px; overflow: hidden auto; scrollbar-width: none; font-variant-numeric: tabular-nums; }
 #moves li { display: grid; grid-template-columns: 2.2em 4em 4em; }
 #moves i { font-style: normal; color: var(--quiet); }
 #moves b { font-weight: 600; color: var(--amber); }
@@ -49,5 +52,8 @@ body:not(.loading) #loading { display: none; }
 #photo input { accent-color: var(--amber); }
 #quality { min-width: 11em; color: var(--quiet); font-variant-numeric: tabular-nums; }
 #fault { position: fixed; inset: auto 24px 24px; padding: 16px 20px; background: #3a120c; border-radius: 6px; z-index: 5; }
-@media (max-width: 720px) { #tools button { padding: 6px 8px; font-size: 15px; } #moves { display: none; } #status { left: 18px; top: 14px; } #start { padding: 20px 24px; background: #0c0805d8; } h1 { font-size: 42px; } }
+@media (max-width: 720px) { #tools button { padding: 6px 8px; font-size: 15px; } #moves { display: none; } body::after { content: ''; position: fixed; inset: 0 0 auto; height: 150px; background: linear-gradient(#0009, #0000); pointer-events: none; transition: opacity .5s; }
+body:is(.setup, .photo)::after { opacity: 0; }
+#status, #moves { z-index: 1; }
+#status { left: 18px; top: 14px; } #start { padding: 20px 24px; background: #0c0805d8; } h1 { font-size: 42px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

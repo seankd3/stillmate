@@ -65,7 +65,7 @@ export class Pieces {
         this.travels.get(id)?.done();
         this.travels.delete(id);
         mesh.position.copy(to);
-        this.view.touch();
+        this.view.touch(true);
         continue;
       }
       if (mesh.position.y < 0) mesh.position.set(to.x, BOARD_Y + 0.12, to.z); // a promoted piece comes down from above
@@ -127,7 +127,7 @@ export class Pieces {
         if (t.taken) sound.capture(type); else sound.place(type);
         t.done();
       }
-      this.view.touch();
+      this.view.touch(true);
     }
     if (this.held) {
       const { mesh, point, id } = this.held;
@@ -141,7 +141,7 @@ export class Pieces {
         p.add(step);
         mesh.rotation.z = THREE.MathUtils.clamp(-step.x * 6, -0.2, 0.2);
         mesh.rotation.x = THREE.MathUtils.clamp(step.z * 6, -0.2, 0.2);
-        this.view.touch();
+        this.view.touch(true);
       }
     }
   }

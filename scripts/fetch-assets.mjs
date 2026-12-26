@@ -9,7 +9,7 @@ const MODELS = {
   chess_set: ['4k', '2k'], round_wooden_table_01: ['4k', '2k'], dining_chair_02: ['1k', '1k'], brass_candleholders: ['1k', '1k'],
   vintage_pocket_watch: ['1k', '1k'], tea_set_01: ['1k', '1k'], book_encyclopedia_set_01: ['1k', '1k'],
 };
-const SHARP = /chess_set_board_nor/; // the board fills the view and its engraved line needs the finest relief
+const SHARP = /(board|table_01)_diff/; // the two surfaces that fill the view keep 4k colour
 const HDRIS = { lythwood_lounge: '4k', fireplace: '4k', aft_lounge: '4k', anniversary_lounge: '4k' };
 const md5 = (b) => createHash('md5').update(b).digest('hex');
 async function get(file, path) {
@@ -31,7 +31,7 @@ for (const [id, [colour, surface]] of Object.entries(MODELS)) {
   const low = Object.entries(gltf[surface].gltf.include);
   await Promise.all(Object.entries(g.include).map(([p, f]) => {
     // the glTF names files by resolution, so a smaller map is saved under the name it asks for
-    const smaller = !/_diff_/.test(p) && !SHARP.test(p) && low.find(([q]) => q === p.replace(`_${colour}.`, `_${surface}.`));
+    const smaller = !SHARP.test(p) && low.find(([q]) => q === p.replace(`_${colour}.`, `_${surface}.`));
     return get(smaller ? smaller[1] : f, `${id}/${p}`);
   }));
 }

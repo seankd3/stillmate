@@ -7,7 +7,7 @@
     "assets": "node scripts/fetch-assets.mjs && node scripts/copy-engine.mjs",
     "dev": "vite",
     "build": "vite build",
-    "start": "vite preview --host 127.0.0.1 --port 4390",
+    "start": "node scripts/serve.mjs",
     "test": "node --test test/"
   },
   "dependencies": {

@@ -56,12 +56,13 @@ const tight = { get on() { try { return sessionStorage.getItem('tight') === '1';
 const compact = params.has('compact') || tight.on;
 const stage = new Stage({ compact });
 const view = new View(stage);
+view.budget = compact ? 1.6e6 : 2.3e6;
 let full = false;
 view.addEventListener('full', () => {
   if (full) return;
   full = true;
-  view.renderer.setAnimationLoop(null);
-  if (!compact) { tight.on = true; if (tight.on) { location.reload(); return; } }
+  view.destroy();
+  if (!compact) { tight.on = true; if (tight.on) { setTimeout(() => location.reload(), 1200); return; } }
   tight.on = false;
   fault(new Error('The graphics card is out of memory. Close other apps that use it, then reload this page.'));
 });
@@ -240,6 +241,7 @@ async function changeRoom(id) {
   settings.room = id;
   form.elements.room.value = id;
   view.setRoom(await stage.setRoom(id));
+  $('#light').value = 0;
   save();
 }
 
@@ -260,10 +262,14 @@ function setPhoto(on) {
   if (selected) select(null);
   if (on) { cursor = null; marks.show([]); } else remark();
   camera.fStop = on ? blurToStop(+$('#aperture').value) : 9;
+  view.sharp = null;
+  $('#light').value = 0;
+  view.setBrightness(1);
   controls.minDistance = on ? 0.12 : 0.35;
   view.touch();
 }
 $('#aperture').oninput = (e) => { camera.fStop = blurToStop(+e.target.value); view.touch(); };
+$('#light').oninput = (e) => view.setBrightness(2 ** +e.target.value);
 $('#leave').onclick = () => setPhoto(false);
 $('#save').onclick = async () => {
   const url = URL.createObjectURL(await view.photograph());
@@ -320,9 +326,21 @@ function aimedSquare({ ground, onPiece }) {
   const legal = (s) => targets.some((t) => t.to === s);
   if (selected && onPiece !== selected && legal(onPiece)) return onPiece;
   if (selected && legal(ground)) return ground;
+  // likewise a piece that can move wins over one that only stands in front of it
+  const movable = (s) => s && pieceAt(s)?.color === chess.turn() && chess.moves({ square: s }).length > 0;
+  if (!movable(onPiece) && movable(ground)) return ground;
   return onPiece ?? ground;
 }
 let press = null;
+// in photo mode a click, not a drag, chooses what is sharp
+let shutter = null;
+canvas.addEventListener('pointerdown', (e) => { shutter = [e.clientX, e.clientY]; });
+canvas.addEventListener('pointerup', (e) => {
+  if (!body.classList.contains('photo') || !shutter || Math.hypot(e.clientX - shutter[0], e.clientY - shutter[1]) > 5) return;
+  look(e);
+  const hit = ray.intersectObjects(stage.pairs.map(([mesh]) => mesh), false)[0];
+  if (hit) { view.sharp = hit.point; view.touch(); }
+});
 canvas.addEventListener('pointerdown', (e) => {
   if (!pieces || e.button !== 0 || body.classList.contains('photo') || body.classList.contains('setup') || !humanTurn()) return;
   cursor = null;

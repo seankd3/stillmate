@@ -21,8 +21,8 @@ const full = () => drawn((g) => { g.fillStyle = '#fff'; g.fillRect(0, 0, 256, 25
 const frame = () => drawn((g) => { g.strokeStyle = '#fff'; g.lineWidth = 22; g.strokeRect(11, 11, 234, 234); });
 
 const STYLES = {
-  last: ['full', '#e9c07a', 0.34], chosen: ['full', '#f2b544', 0.62], move: ['disc', '#f2b544', 0.85], capture: ['ring', '#ff7a45', 0.95],
-  check: ['full', '#ff3b26', 0.62], hint: ['full', '#5fd0c0', 0.6], cursor: ['frame', '#ffffff', 0.95], over: ['full', '#ffd98a', 0.45],
+  last: ['full', '#eec27c', 0.44], chosen: ['full', '#f2b544', 0.62], move: ['disc', '#f2b544', 0.85], capture: ['ring', '#ff7a45', 0.95],
+  check: ['full', '#ff3b26', 0.62], hint: ['full', '#6cc7ba', 0.5], cursor: ['frame', '#ffffff', 0.95], over: ['full', '#ffd98a', 0.45],
 };
 
 export class Marks {

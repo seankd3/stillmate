@@ -9,12 +9,12 @@ export const TABLE_Y = 1.004;
 export const BOARD_Y = TABLE_Y + 0.0171;
 
 const asset = (id) => `/assets/${id}/model.gltf`;
-/** Rooms are real photographed spaces. `yaw` turns the room, `look` tunes exposure and colour. */
+/** Rooms are real photographed spaces. `yaw` turns the room, `balance` is the camera's white balance. */
 export const ROOMS = {
-  sunset: { label: 'Sunset deck', hdr: 'aft_lounge', yaw: 1.57, exposure: 1.55 },
-  parlour: { label: 'Green parlour', hdr: 'anniversary_lounge', yaw: 0, exposure: 1 },
-  lounge: { label: 'Country lounge', hdr: 'lythwood_lounge', yaw: 1.57, exposure: 1 },
-  fireside: { label: 'Fireside', hdr: 'fireplace', yaw: 0, exposure: 1.7, candles: true },
+  sunset: { label: 'Sunset deck', hdr: 'aft_lounge', yaw: 1.57, exposure: 1.55, balance: [1, 1, 1] },
+  parlour: { label: 'Green parlour', hdr: 'anniversary_lounge', yaw: 0, exposure: 1.4, balance: [0.97, 1, 1.08] },
+  lounge: { label: 'Country lounge', hdr: 'lythwood_lounge', yaw: 1.57, exposure: 1.2, balance: [1, 0.96, 1.12] },
+  candles: { label: 'Candlelight', hdr: 'fireplace', yaw: 0, exposure: 3, balance: [0.95, 1, 1.35], env: 0.07, candles: true },
 };
 
 export function squarePosition(square, out = new THREE.Vector3()) {
@@ -138,8 +138,16 @@ export class Stage {
     /** The same objects with full-physics materials, for the path tracer. */
     this.traceScene = new THREE.Scene();
     this.pairs = [];
+    /** One small light in each flame, for the path tracer. */
+    this.candlelight = new THREE.Group();
+    for (const x of [-0.106, 0, 0.106]) {
+      const light = new THREE.PointLight('#ffb768', 0.3);
+      light.position.set(x, x ? 0.374 : 0.394, 0);
+      this.candlelight.add(light);
+    }
     const sun = this.sun = new THREE.DirectionalLight(0xffffff, 0);
     sun.castShadow = true;
+    sun.shadow.autoUpdate = false;
     sun.shadow.mapSize.set(2048, 2048);
     Object.assign(sun.shadow.camera, { left: -0.75, right: 0.75, top: 0.75, bottom: -0.75, near: 0.1, far: 6 });
     sun.shadow.bias = -0.0002;
@@ -202,9 +210,11 @@ export class Stage {
       source.castShadow = source.receiveShadow = true;
       const copy = new THREE.Mesh(source.geometry, this.sharp.get(source.material));
       copy.matrixAutoUpdate = false;
+      copy.visibleToShadowRays = source !== this.flames; // light leaves through its own flame
       this.traceScene.add(copy);
       this.pairs.push([source, copy]);
     });
+    this.traceScene.add(this.candlelight);
     this.syncTrace();
   }
 
@@ -237,6 +247,7 @@ export class Stage {
 
     const candle = m.brass_candleholders.getObjectByName('brass_candleholder_02');
     place(candle, -0.3, TABLE_Y, -0.46, 0.5);
+    this.candle = candle;
     candle.traverse((o) => { if (o.material?.name === 'brass_candleholders_flame') this.flames = o; });
     const flame = this.sharp.get(this.flames.material);
     for (const m of [flame, this.flames.material]) {
@@ -288,16 +299,27 @@ export class Stage {
     const { texture, soft, direction, color } = this.environments.get(id);
     for (const scene of [this.scene, this.traceScene]) {
       scene.environment = scene.background = scene === this.scene ? soft : texture;
+      scene.environmentIntensity = scene.backgroundIntensity = room.env ?? 1;
       scene.environmentRotation.set(0, room.yaw, 0);
       scene.backgroundRotation.set(0, room.yaw, 0);
     }
     // unlit flames wait far under the floor, so the tracer's list of objects never changes
     this.flames.position.y = room.candles ? 0 : -40;
+    this.candlelight.visible = Boolean(room.candles);
+    this.candlelight.position.copy(this.candle.position);
+    this.candlelight.rotation.copy(this.candle.rotation);
     const { sun } = this;
     sun.position.copy(direction).applyAxisAngle(THREE.Object3D.DEFAULT_UP, room.yaw).multiplyScalar(3).add(sun.target.position);
     const strength = Math.max(color.r, color.g, color.b);
     sun.intensity = strength;
     if (strength > 0) sun.color.copy(color).multiplyScalar(1 / strength);
+    if (room.candles) {
+      // the rasterizer has one light with shadows, and here the flames are it
+      this.flames.updateWorldMatrix(true, false);
+      sun.position.copy(this.flames.getWorldPosition(new THREE.Vector3())).setY(TABLE_Y + 0.37).sub(sun.target.position).setLength(3).add(sun.target.position);
+      sun.color.set('#ffb768');
+      sun.intensity = 1.1;
+    }
     this.room = room;
     return room;
   }

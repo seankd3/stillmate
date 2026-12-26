@@ -10,6 +10,7 @@ import {
   uniform, uv, vec2, vec3, vec4, fract, sin, dot,
 } from 'three/tsl';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
+import { fsr1 } from 'three/addons/tsl/display/FSR1Node.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { WebGPUPathTracer, OIDNDenoiser } from 'three-gpu-pathtracer/webgpu';
 import { PhysicalCamera } from 'three-gpu-pathtracer';
@@ -39,6 +40,8 @@ export class View extends THREE.EventDispatcher {
     this.camera = new PhysicalCamera(28, 1, 0.02, 100);
     this.camera.fStop = 9;
     this.focus = new THREE.Vector3(0, 1.02, 0);
+    /** What the lens is focused on, when it is not the middle of the view. */
+    this.sharp = null;
     this.moved = true;
     this.lastMove = 0;
     this.traceDirty = true;
@@ -48,11 +51,18 @@ export class View extends THREE.EventDispatcher {
     this.presentDirty = true;
     this.overlay = new THREE.Scene();
     this.samples = 0;
+    /** The most pixels to trace. */
+    this.budget = 2.3e6;
   }
 
   async init(canvas) {
     const { stage } = this;
-    const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
+    // the browser's graphics process can still be starting, so ask more than once
+    let adapter = null;
+    for (let i = 0; navigator.gpu && !adapter && i < 5; i++) {
+      if (i) await new Promise((r) => setTimeout(r, 600));
+      adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);
+    }
     if (!adapter) throw new Error('This game needs WebGPU. Try a current Chrome or Edge with hardware acceleration on.');
     const renderer = this.renderer = new THREE.WebGPURenderer({ canvas, antialias: false, trackTimestamp: true, powerPreference: 'high-performance' });
     await renderer.init();
@@ -69,6 +79,7 @@ export class View extends THREE.EventDispatcher {
 
     const tracer = this.tracer = new WebGPUPathTracer(renderer);
     tracer.renderToCanvas = false;
+    tracer.synchronizeRenderSize = false;
     tracer.dynamicLowRes = false;
     tracer.renderDelay = 0;
     tracer.fadeDuration = 1;
@@ -89,6 +100,12 @@ export class View extends THREE.EventDispatcher {
     });
   }
 
+  /** Gives all graphics memory back. */
+  destroy() {
+    this.renderer.setAnimationLoop(null);
+    this.renderer.backend.device.destroy();
+  }
+
   /** Call after objects are added to the stage, and once at the start. */
   async rebuild() {
     this.ready = false;
@@ -96,18 +113,25 @@ export class View extends THREE.EventDispatcher {
     this.stage.mirror();
     await this.tracer.setScene(this.stage.traceScene, this.camera);
     this.ready = true;
-    this.touch();
+    this.touch(true);
   }
 
   setRoom(room) {
-    this.exposure.value = room.exposure;
+    this.room = room;
+    this.setBrightness(1);
     this.hasPicture = false;
-    if (this.ready) this.tracer.updateEnvironment();
-    this.touch();
+    if (this.ready) { this.tracer.updateEnvironment(); this.tracer.updateLights(); }
+    this.touch(true);
+  }
+
+  setBrightness(factor) {
+    this.exposure.value.fromArray(this.room.balance).multiplyScalar(this.room.exposure * factor);
+    this.presentDirty = true;
   }
 
   /** Something moved: carry the last picture until it holds still. */
-  touch() {
+  touch(piecesMoved = false) {
+    if (piecesMoved) this.stage.sun.shadow.needsUpdate = true;
     this.moved = true;
     this.lastMove = performance.now();
     this.traceDirty = true;
@@ -116,14 +140,23 @@ export class View extends THREE.EventDispatcher {
   /** Only the drawn-on marks changed, so the traced picture still holds. */
   touchOverlay() { this.overlayDirty = this.presentDirty = true; }
 
+  /**
+   * The canvas matches the screen. The picture is made with at most `budget` pixels and upscaled to fit, since tracing
+   * a 4K frame takes four times as long as a 1080p one.
+   */
   resize(width, height, ratio) {
     const { renderer, camera } = this;
     renderer.setPixelRatio(ratio);
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
-    const size = renderer.getDrawingBufferSize(new THREE.Vector2());
-    for (const t of [this.now, this.then, this.lit.now, this.lit.then, this.picture, this.composed, this.held, this.heldNext, this.marks]) t.setSize(size.x, size.y);
+    const screen = renderer.getDrawingBufferSize(new THREE.Vector2());
+    const scale = Math.min(1, Math.sqrt(this.budget / (screen.x * screen.y)));
+    const w = Math.round(screen.x * scale), h = Math.round(screen.y * scale);
+    for (const t of [this.now, this.then, this.lit.now, this.lit.then, this.picture, this.composed, this.held, this.heldNext, this.marks, this.print]) t.setSize(w, h);
+    this.tracer.setSize(w, h);
+    this.occlusion.resolutionScale = scale / 2;
+    this.glare.setResolutionScale(scale / 2);
     this.hasPicture = false;
     this.overlayDirty = true;
     this.touch();
@@ -140,7 +173,7 @@ export class View extends THREE.EventDispatcher {
     this.bindings = [
       [color, () => this.now.textures[0]], [depth, () => this.now.depthTexture], [normal, () => this.now.textures[2]],
     ];
-    const occlusion = ao(depth, normal, this.camera);
+    const occlusion = this.occlusion = ao(depth, normal, this.camera);
     occlusion.radius.value = 0.06;
     occlusion.thickness.value = 0.05;
     // four-tap blur hides the sampling pattern
@@ -227,8 +260,17 @@ export class View extends THREE.EventDispatcher {
         const filled = current.mul(clamp(seen.add(0.02).div(drawn.add(0.02)), 0.3, 3));
         const roomThen = depthThen.sample(from).r.greaterThanEqual(1);
         const reach = distance(point, u.eyeThen);
-        const error = distance(point, wasThen.sample(from).xyz).div(reach.mul(0.004).add(0.0015));
-        const trust = isRoom.select(roomThen.select(float(1), float(0)), roomThen.select(float(0), smoothstep(float(2.5), float(1), error)));
+        const room = reach.mul(0.004).add(0.0015);
+        const error = distance(point, wasThen.sample(from).xyz).div(room);
+        const trust = isRoom.select(roomThen.select(float(1), float(0)), roomThen.select(float(0), float(1).sub(smoothstep(1, 2.5, error)))).toVar();
+        // where the view shifted, picture pixels beside an edge hold a mix of both sides, so leave them out
+        If(distance(from.div(spread), at.div(spread)).greaterThan(0.3), () => {
+          for (const [x, y] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) {
+            const tap = from.add(vec2(x, y).mul(spread));
+            const same = isRoom.select(depthThen.sample(tap).r.greaterThanEqual(1).select(float(1), float(0)), float(1).sub(smoothstep(0.012, 0.03, distance(point, wasThen.sample(tap).xyz))));
+            trust.mulAssign(same);
+          }
+        });
         const ratio = clamp(current.add(0.004).div(litThen.sample(from).rgb.add(0.004)), 0.15, 4);
         result.assign(mix(isRoom.select(current, filled), picture.sample(from).rgb.mul(isRoom.select(vec3(1), ratio)), trust));
       });
@@ -237,7 +279,7 @@ export class View extends THREE.EventDispatcher {
   }
 
   #buildPresent() {
-    this.exposure = uniform(1);
+    this.exposure = uniform(new THREE.Vector3(1, 1, 1)); // with white balance
     this.fadeNode = uniform(1);
     this.marks = new THREE.RenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: true });
     this.heldNode = texture(this.held.texture);
@@ -246,22 +288,26 @@ export class View extends THREE.EventDispatcher {
     this.hold.material.fragmentNode = vec4(blended.rgb, 1);
 
     // The lens: a breath of glare, a little falloff, fine grain
-    const glare = bloom(blended.mul(this.exposure), 0.06, 0.65, 1.2);
+    const glare = this.glare = bloom(vec4(blended.rgb.mul(this.exposure), 1), 0.06, 0.65, 1.2);
     const at = uv();
     const falloff = Fn(() => {
       const d = at.sub(0.5).mul(vec2(1, 0.8));
       return exp(dot(d, d).mul(-0.75));
     })();
-    const grain = fract(sin(dot(at.mul(vec2(1731.7, 1337.3)), vec2(12.9898, 78.233))).mul(43758.5453)).sub(0.5).mul(0.012);
     const developed = renderOutput(vec4(blended.rgb.mul(this.exposure).add(glare.rgb).mul(falloff), 1), THREE.AgXToneMapping, THREE.SRGBColorSpace);
     const contrast = developed.rgb.sub(0.5).mul(1.12).add(0.5);
     const mark = texture(this.marks.texture);
     // marks tint the stone and keep its veining
     const luminance = dot(contrast, vec3(0.3, 0.59, 0.11));
-    const tinted = mix(contrast, mark.rgb.div(max(mark.a, 0.001)).mul(luminance.mul(0.7).add(0.42)), mark.a);
+    const tinted = mix(contrast, mark.rgb.div(max(mark.a, 0.001)).mul(luminance.mul(0.62).add(0.52)), mark.a);
+    this.print = halfTarget();
+    this.develop = new THREE.QuadMesh(new THREE.NodeMaterial());
+    this.develop.material.fragmentNode = vec4(tinted, 1);
+
+    const grain = fract(sin(dot(at.mul(vec2(1731.7, 1337.3)), vec2(12.9898, 78.233))).mul(43758.5453)).sub(0.5).mul(0.012);
     this.pipeline = new THREE.RenderPipeline(this.renderer);
     this.pipeline.outputColorTransform = false;
-    this.pipeline.outputNode = vec4(tinted.add(grain), 1);
+    this.pipeline.outputNode = vec4(fsr1(texture(this.print.texture), 0.9).rgb.add(grain), 1);
     this.occluder = new THREE.MeshBasicNodeMaterial({ colorWrite: false });
   }
 
@@ -349,7 +395,7 @@ export class View extends THREE.EventDispatcher {
         this.finished = false;
         this.developed = 0;
         this.stage.syncTrace();
-        this.camera.focusDistance = this.camera.position.distanceTo(this.focus);
+        this.camera.focusDistance = this.camera.position.distanceTo(this.sharp ?? this.focus);
         this.tracer.updateCamera();
         this.tracer.updateTransforms();
         this.#setRung(0);
@@ -364,14 +410,21 @@ export class View extends THREE.EventDispatcher {
     if (this.overlayDirty) { this.#drawMarks(); this.overlayDirty = false; }
     if (this.presentDirty) {
       this.fadeNode.value = this.fade * this.fade * (3 - 2 * this.fade);
-      this.pipeline.render();
+      this.#present();
       this.presentDirty = false;
     }
   }
 
+  #present() {
+    this.renderer.setRenderTarget(this.print);
+    this.develop.render(this.renderer);
+    this.renderer.setRenderTarget(null);
+    this.pipeline.render();
+  }
+
   /** The picture on screen as a PNG blob. */
   photograph() {
-    this.pipeline.render();
+    this.#present();
     return new Promise((resolve) => this.renderer.domElement.toBlob(resolve, 'image/png'));
   }
 }
