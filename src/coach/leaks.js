@@ -38,7 +38,7 @@ export function habits(games, name) {
     let safe = false;
     for (const [i, san] of g.sans.entries()) {
       if (i >= MOVES * 2) break;
-      const fen = chess.fen(), before = i % 2 === (side === 'w' ? 0 : 1) ? chess.history() : null;
+      const fen = chess.fen(), before = i % 2 === (side === 'w' ? 0 : 1) ? g.sans.slice(0, i) : null;
       let move;
       try { move = chess.move(san); } catch { break; }
       if (!before) continue;
@@ -55,13 +55,19 @@ export function habits(games, name) {
   return { read, castled, moves: [...found.values()] };
 }
 
-/** The mistakes that cost the most over all the games, worst first. */
-export async function leaks(moves, quick, careful, { most = 5, onProgress = () => {} } = {}) {
-  let done = 0;
-  const judged = await Promise.all(moves.map(async (m) => {
-    const said = await quick.move(m.fen, m.san);
-    onProgress(++done / moves.length);
-    return { ...m, said };
+/**
+ * The mistakes that cost the most over all the games, worst first. Moves made more than once are always checked. The ones
+ * made once wait their turn, earliest in the game first, until `ms` runs out.
+ */
+export async function leaks(moves, quick, careful, { most = 5, hands = 3, ms = 20000, onProgress = () => {} } = {}) {
+  const queue = [...moves].sort((a, b) => b.count - a.count || a.before.length - b.before.length), judged = [], start = performance.now();
+  const late = () => (performance.now() - start) / ms;
+  await Promise.all(Array.from({ length: hands }, async () => {
+    for (let m; (m = queue[0]) && (m.count > 1 || late() < 1);) {
+      queue.shift();
+      judged.push({ ...m, said: await quick.move(m.fen, m.san) });
+      onProgress(Math.min(1, Math.max(judged.length / moves.length, late())));
+    }
   }));
   const cost = (m) => m.count * m.said.lost;
   const worst = judged.filter((m) => m.said.lost >= MISTAKE).sort((a, b) => cost(b) - cost(a)).slice(0, most * 2);

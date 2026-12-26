@@ -1,5 +1,6 @@
 // Checks the photoreal board, which needs a graphics card and a build made with NODE_ENV=development.
 //   node scripts/drive-marble.mjs lesson   opens the lesson, makes a mistake and the right moves on the marble board
+//   node scripts/drive-marble.mjs black    practises a position from Black's side, then starts a coached game from White's
 //   node scripts/drive-marble.mjs game     plays the first moves of a normal game
 import { chromium } from 'playwright-core';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -57,6 +58,30 @@ if (what === 'lesson') {
   const flat = await page.evaluate(() => document.querySelector('[data-square=c4]').getAttribute('aria-label'));
   if (flat !== 'c4, white bishop') problems.push(`flat board shows ${flat}`);
   await page.click('#swap'); await page.waitForTimeout(300);
+} else if (what === 'black') {
+  await page.addInitScript(() => {
+    localStorage.setItem('stillmate-lessons', JSON.stringify({ prefs: { board: 'marble', sound: false } }));
+    localStorage.setItem('stillmate-cards', JSON.stringify({ x: { id: 'x', kind: 'own', side: 'b', at: 'e4 e5 Bc4 Bc5 Qh5', solution: 'Qe7', say: 'Find something better.', hint: 'Queen.', right: '', wins: 0, due: 0 } }));
+  });
+  await page.goto(`${origin}/learn.html#practice`);
+  await page.waitForFunction(() => window.learn?.marble || document.querySelector('#swap').hidden);
+  if (!await page.evaluate(() => Boolean(learn.marble))) throw new Error(`fell back to the flat board: ${problems.join(' | ')}`);
+  log('marble board up');
+  const eye = () => page.evaluate(() => learn.marble.view.camera.position.z);
+  await page.waitForTimeout(2000);
+  if (await eye() > -0.5) problems.push(`Black should sit on the far side, but the camera is at ${await eye()}`);
+  await sharp(8); await shot('black');
+  await move('d8', 'e7');
+  await says('That’s the best move.');
+  await page.click('nav a[href="#play"]');
+  await page.locator('#buttons button', { hasText: 'New players' }).click();
+  await page.waitForTimeout(2500);
+  if (await eye() < 0.5) problems.push(`White should sit on the near side, but the camera is at ${await eye()}`);
+  await move('e2', 'e4');
+  await says('Black takes space too.');
+  await sharp(8); await shot('coached');
+  await sharp(200); await shot('coached-sharp');
+  log('samples', await page.evaluate(() => learn.marble.view.developed));
 } else {
   await page.addInitScript(() => localStorage.setItem('stillmate', JSON.stringify({ settings: { side: 'w', level: 0, sound: false }, moves: [], started: true })));
   await page.goto(`${origin}/?play&compact`);

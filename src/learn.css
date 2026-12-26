@@ -98,6 +98,7 @@ footer { display: flex; flex-wrap: wrap; margin: 16px -12px 0; color: var(--quie
   #part { display: none; }
   #say { margin: 14px 0 0; font-size: 19px; }
   #buttons { margin: 14px 0 0; }
+  #extra, #buttons:empty + #extra, #extra:has(#leaks) { margin: 20px 0 0; }
   footer { margin-top: auto; padding-top: 8px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

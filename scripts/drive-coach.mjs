@@ -119,15 +119,22 @@ if (name === 'mine' || name === 'lichess') {
   await page.goto(`${site}#mine`);
   await says(/find the opening mistakes/);
   await shot('form');
+  const asked = Date.now();
   if (name === 'mine') {
     const game = (w, b, r, m) => `[White "${w}"]\n[Black "${b}"]\n[Result "${r}"]\n\n${m} ${r}\n`;
     writeFileSync('shots/games.pgn', [game('Ann', 'Bob', '0-1', '1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. Ng5 Qxg5'), game('Ann', 'Cat', '0-1', '1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. Ng5 Qxg5'), game('Dan', 'Ann', '1-0', '1. e4 e5 2. Bc4 Bc5 3. Qh5 Nf6 4. Qxf7#')].join('\n'));
     await page.setInputFiles('input[type=file]', 'shots/games.pgn');
   } else {
+    // Lichess turns headless browsers away, so this script asks for the games and hands them to the page
+    await page.route('https://lichess.org/**', async (route) => {
+      const answer = await fetch(route.request().url(), { headers: { Accept: 'application/x-ndjson' } });
+      await route.fulfill({ status: answer.status, body: await answer.text(), headers: { 'access-control-allow-origin': '*' } });
+    });
     await page.fill('input[name=user]', process.env.ACCOUNT);
     await button2('Read my games');
   }
-  await page.waitForFunction(() => document.querySelector('#leaks') || /read \d+ games and found no/.test(document.querySelector('#say').textContent), null, { timeout: 90000 });
+  await page.waitForFunction(() => document.querySelector('#leaks') || /read \d+ games and found no/.test(document.querySelector('#say').textContent), null, { timeout: 90000 }).catch(async () => { throw new Error(`still at "${await text()}"`); });
+  step(`took ${((Date.now() - asked) / 1000).toFixed(0)}s`);
   step(await text());
   step((await page.locator('#leaks li').allTextContents()).join(' | '));
   await shot('leaks');

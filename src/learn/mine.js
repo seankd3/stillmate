@@ -2,6 +2,7 @@
 import { Engine } from '../engine.js';
 import { Judge } from '../coach/judge.js';
 import { ownCard } from '../coach/cards.js';
+import { People } from '../coach/people.js';
 import { habits, leaks, owner, readLichess, readPgn } from '../coach/leaks.js';
 import { coach, desk, memory, read, wait, write, REPLY_MS } from './desk.js';
 
@@ -51,10 +52,13 @@ export function minePart({ go }) {
       const games = (await load()).slice(0, GAMES), name = user ?? owner(games);
       const { read: count, castled, moves } = name ? habits(games, name) : { read: 0 };
       if (!count) throw new Error(user ? `${user} has no rated blitz, rapid or classical games to read.` : 'There are no full games in that file.');
+      // what strong players often play is no mistake, so there's no need to check it
+      const people = await People.load().catch(() => null);
+      const odd = moves.filter((m) => !people?.moves(m.fen, 2).some((p) => p.san === m.san && p.share >= 0.1));
       engines = Array.from({ length: Math.max(1, Math.min(3, Math.floor((navigator.hardwareConcurrency || 2) / 2))) }, () => new Engine());
       let turn = 0;
-      const quick = new Judge({ analyse: (fen, limits) => engines[turn++ % engines.length].analyse(fen, limits) }, { depth: 10, movetime: 400 });
-      const worst = await leaks(moves, quick, coach(), { onProgress: (k) => status(`Reading ${plural(count, 'game')}… ${Math.round(k * 100)}%`) });
+      const quick = new Judge({ analyse: (fen, limits) => engines[turn++ % engines.length].analyse(fen, limits) }, { depth: 8, movetime: 300 });
+      const worst = await leaks(odd, quick, coach(), { hands: engines.length, onProgress: (k) => status(`Reading ${plural(count, 'game')}… ${Math.round(k * 100)}%`) });
       for (const m of worst) memory.add(ownCard(m));
       found = { name, count, castled, leaks: worst };
       write('stillmate-mine', found);
@@ -76,7 +80,7 @@ export function minePart({ go }) {
   }
   function results() {
     const n = found.leaks.length;
-    desk.tell(n ? `The coach read ${plural(found.count, 'game')}. ${n === 1 ? 'This mistake costs' : `These ${n} mistakes cost`} you the most.${summary()} They’re in Practice now.` : `The coach read ${plural(found.count, 'game')} and found no big opening mistakes. Nice work.${summary()}`, {
+    desk.tell(n ? `The coach read ${plural(found.count, 'game')}. ${n === 1 ? 'Start with this mistake. It’s' : `Start with these ${n} mistakes. They’re`} in Practice now.${summary()}` : `The coach read ${plural(found.count, 'game')} and found no big opening mistakes. Nice work.${summary()}`, {
       buttons: [...(n ? [['Practise them', () => go('practice')]] : []), ['Read other games', () => { found = {}; draw(); }]],
     });
     desk.extra(make('ol', { id: 'leaks' }, ...found.leaks.map((m) => make('li', {}, make('button', { onclick: () => explain(m) },
