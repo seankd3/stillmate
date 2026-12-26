@@ -6,6 +6,7 @@
 export default {
   id: 'italian',
   title: 'The Italian Game',
+  signature: 'Bc4', // the move that makes it this opening, suggested whenever it's sound
   steps: [
     {
       at: '', points: ['d4', 'e4', 'd5', 'e5'],

@@ -13,6 +13,11 @@ main { display: grid; grid-template-columns: 400px 1fr; height: 100dvh; }
 #panel > a { color: var(--quiet); text-decoration: none; }
 #panel > a:hover { color: var(--amber); }
 h1 { margin: 2px 0 20px; font-size: 38px; line-height: 1.05; font-weight: 400; letter-spacing: -.02em; }
+nav { display: flex; gap: 18px; margin: 0 0 18px; font-size: 18px; }
+nav a { color: var(--quiet); text-decoration: none; padding: 6px 0; border-bottom: 2px solid #0000; }
+nav a:hover { color: var(--amber); }
+nav a[aria-current] { color: var(--ivory); border-color: var(--amber); }
+#due { color: var(--amber); font-variant-numeric: tabular-nums; }
 progress { appearance: none; display: block; width: 100%; height: 4px; border: 0; border-radius: 2px; overflow: hidden; background: #f3ebdc26; }
 progress::-webkit-progress-bar { background: #f3ebdc26; }
 progress::-webkit-progress-value { background: var(--amber); transition: inline-size .4s; }
@@ -20,8 +25,27 @@ progress::-moz-progress-bar { background: var(--amber); }
 #part { margin: 8px 0 0; color: var(--quiet); font-size: 15px; }
 #say { margin: auto 0 0; font-size: 23px; line-height: 1.38; text-wrap: pretty; }
 #buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 24px 0 auto; min-height: 48px; }
-#buttons .main { background: var(--ivory); color: #1b120b; padding: 10px 24px; font-size: 19px; font-weight: 500; }
-#buttons .main:hover { background: #fff; }
+:is(#buttons, #account) .main { background: var(--ivory); color: #1b120b; padding: 10px 24px; font-size: 19px; font-weight: 500; }
+:is(#buttons, #account) .main:hover { background: #fff; }
+#buttons:empty { display: none; }
+#buttons:empty + #extra { margin: 24px 0 auto; }
+#extra:empty { display: none; }
+#extra { font-size: 18px; }
+#jobs, #leaks { list-style: none; margin: 0; padding: 0; }
+#jobs li { padding: 5px 0 5px 28px; color: var(--quiet); position: relative; }
+#jobs li::before { content: ''; position: absolute; left: 2px; top: 11px; width: 11px; height: 11px; border: 1.5px solid; border-radius: 50%; }
+#jobs li.done { color: var(--ivory); }
+#jobs li.done::before { background: var(--teal); border-color: var(--teal); }
+#leaks button { width: 100%; text-align: left; padding: 10px 12px; margin: 0 -12px; }
+#buttons:has(+ #extra #leaks) { margin-bottom: 0; }
+#extra:has(#leaks) { margin: 20px 0 auto; }
+#leaks b { font-weight: 600; }
+#leaks span { display: block; color: var(--quiet); font-size: 16px; }
+#account { display: grid; gap: 14px; justify-items: start; }
+#account label { display: grid; gap: 6px; width: 100%; color: var(--quiet); }
+#account input { font: inherit; font-size: 19px; color: var(--ivory); background: #f3ebdc14; border: 1px solid #f3ebdc50; border-radius: 4px; padding: 10px 12px; width: 100%; }
+#account p { margin: 10px 0 0; color: var(--quiet); font-size: 16px; }
+#account [type=button] { padding: 0; text-decoration: underline; text-underline-offset: 3px; }
 footer { display: flex; flex-wrap: wrap; margin: 16px -12px 0; color: var(--quiet); font-size: 15px; }
 #sound[aria-pressed=false] { text-decoration: line-through; }
 
@@ -38,6 +62,13 @@ footer { display: flex; flex-wrap: wrap; margin: 16px -12px 0; color: var(--quie
 .squares :is(i, b) { position: absolute; color: var(--ink); font: 500 13px/1 'Newsreader Variable', serif; pointer-events: none; }
 .squares i { right: 4px; bottom: 3px; }
 .squares b { left: 4px; top: 4px; }
+.squares i { display: none; }
+#flat:not(.turned) button:nth-child(n+57) i, #flat.turned button:nth-child(-n+8) i { display: block; }
+.squares b { display: none; }
+#flat:not(.turned) button:nth-child(8n+1) b, #flat.turned button:nth-child(8n) b { display: block; }
+.turned .squares, .turned :is(i, b) { rotate: 180deg; }
+.turned .squares i { inset: 3px auto auto 4px; }
+.turned .squares b { inset: auto 4px 4px auto; }
 .squares .last::before { background: #eec27c70; }
 .squares .point::before { background: #6cc7baa0; }
 .squares .check::before { background: #ff3b26a0; }
@@ -62,7 +93,8 @@ footer { display: flex; flex-wrap: wrap; margin: 16px -12px 0; color: var(--quie
   .squares b { left: 2px; top: 2px; }
   #panel { padding: 14px 18px 8px; }
   #panel > a { display: none; }
-  h1 { font-size: 24px; margin: 0 0 8px; }
+  h1 { display: none; }
+  nav { margin: 0 0 12px; font-size: 17px; justify-content: space-between; }
   #part { display: none; }
   #say { margin: 14px 0 0; font-size: 19px; }
   #buttons { margin: 14px 0 0; }

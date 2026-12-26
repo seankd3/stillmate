@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Learn the Italian Game | Stillmate</title>
-<meta name="description" content="A playable chess opening lesson. You make the moves, and the board shows you why they work.">
+<meta name="description" content="Learn a chess opening by playing it. The coach answers every move, finds the mistakes you keep making, and brings them back until you know them.">
 <link rel="icon" href="./icon.svg">
 <link rel="stylesheet" href="/src/learn.css">
 </head>
@@ -12,11 +12,13 @@
 <main>
   <section id="panel" aria-label="Lesson">
     <a href="./">Stillmate</a>
-    <h1 id="title"></h1>
+    <h1>The Italian Game</h1>
+    <nav aria-label="Parts"><a href="#lesson">Lesson</a><a href="#play">Play</a><a href="#practice">Practice <span id="due"></span></a><a href="#mine">My games</a></nav>
     <progress id="progress" value="0" max="1" aria-labelledby="part"></progress>
     <p id="part"></p>
     <p id="say" role="status" aria-live="polite"></p>
     <div id="buttons"></div>
+    <div id="extra"></div>
     <footer><button id="swap">Marble board</button><button id="sound" aria-pressed="true">Sound</button><button id="restart">Start over</button></footer>
   </section>
   <section id="board" aria-label="Board">

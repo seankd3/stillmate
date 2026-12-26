@@ -15,7 +15,7 @@ export class FlatBoard {
     this.lesson = [];
     this.hand = new Hand({ changed: () => this.#mark(), play: onMove });
     root.innerHTML = `<div class="squares" role="group" aria-label="Chess board. Arrow keys move, Enter picks up and puts down.">${
-      Array.from({ length: 64 }, (_, i) => `<button tabindex="-1" data-square="${'abcdefgh'[i % 8]}${8 - (i >> 3)}">${i > 55 ? `<i>${'abcdefgh'[i % 8]}</i>` : ''}${i % 8 ? '' : `<b>${8 - (i >> 3)}</b>`}</button>`).join('')}</div><div class="pieces"></div><svg viewBox="0 0 8 8" aria-hidden="true"></svg>`;
+      Array.from({ length: 64 }, (_, i) => `<button tabindex="-1" data-square="${'abcdefgh'[i % 8]}${8 - (i >> 3)}">${i > 55 || i < 8 ? `<i>${'abcdefgh'[i % 8]}</i>` : ''}${i % 8 && i % 8 < 7 ? '' : `<b>${8 - (i >> 3)}</b>`}</button>`).join('')}</div><div class="pieces"></div><svg viewBox="0 0 8 8" aria-hidden="true"></svg>`;
     [this.squares, this.pieces, this.svg] = root.children;
     this.buttons = new Map([...this.squares.children].map((b) => [b.dataset.square, b]));
     this.buttons.get('e2').tabIndex = 0;
@@ -26,6 +26,15 @@ export class FlatBoard {
   point(marks) { this.lesson = marks; this.#mark(); }
   look() {}
   resize() {}
+  drops = true; // a dragged piece is already where it belongs
+  /** Puts this side at the bottom. */
+  face(side) {
+    this.root.classList.toggle('turned', side === 'b');
+    for (const img of this.images.values()) if (img.dataset.square) { img.classList.add('instant'); this.#put(img, ...this.#at(img.dataset.square)); }
+    this.#mark();
+  }
+  /** Where a square is on the screen, counted from the top left. */
+  #at(square) { const [x, y] = xy(square); return this.root.classList.contains('turned') ? [7 - x, 7 - y] : [x, y]; }
 
   /** @param {Array} moves verbose chess.js moves from the start of the game */
   async arrange(moves, { instant = false } = {}) {
@@ -40,7 +49,7 @@ export class FlatBoard {
       moved = true;
       img.classList.toggle('instant', instant || !img.dataset.square);
       img.dataset.square = square ?? '';
-      if (square) this.#put(img, ...xy(square));
+      if (square) this.#put(img, ...this.#at(square));
     }
     const byId = new Map([...this.set, ...extra].map((p) => [p.id, p]));
     for (const [square, button] of this.buttons) {
@@ -66,7 +75,7 @@ export class FlatBoard {
     const marks = [...this.lesson, ...this.hand.marks];
     for (const [square, button] of this.buttons) button.className = marks.filter(([, s]) => s === square).map(([style]) => style).join(' ');
     this.svg.innerHTML = marks.filter(([, s]) => s.length === 4).map(([, s]) => {
-      const [a, b] = [xy(s.slice(0, 2)), xy(s.slice(2))];
+      const [a, b] = [this.#at(s.slice(0, 2)), this.#at(s.slice(2))];
       const length = Math.hypot(b[0] - a[0], b[1] - a[1]) - 0.12, turn = Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI;
       return `<path transform="translate(${a[0] + 0.5} ${a[1] + 0.5}) rotate(${turn})" d="M.2-.09H${length - 0.42}V-.24L${length} 0 ${length - 0.42} .24V.09H.2Z"/>`;
     }).join('');
@@ -76,10 +85,11 @@ export class FlatBoard {
     const { hand, squares } = this;
     const under = (e) => {
       const box = squares.getBoundingClientRect(), x = (e.clientX - box.left) / box.width * 8, y = (e.clientY - box.top) / box.height * 8;
-      return { x, y, square: x >= 0 && x < 8 && y >= 0 && y < 8 ? 'abcdefgh'[Math.floor(x)] + (8 - Math.floor(y)) : null };
+      const [col, row] = this.root.classList.contains('turned') ? [7 - Math.floor(x), 7 - Math.floor(y)] : [Math.floor(x), Math.floor(y)];
+      return { x, y, square: col >= 0 && col < 8 && row >= 0 && row < 8 ? 'abcdefgh'[col] + (8 - row) : null };
     };
     let press = null;
-    const settle = () => { if (press?.img) { press.img.classList.remove('carried'); if (press.img.dataset.square) this.#put(press.img, ...xy(press.img.dataset.square)); } };
+    const settle = () => { if (press?.img) { press.img.classList.remove('carried'); if (press.img.dataset.square) this.#put(press.img, ...this.#at(press.img.dataset.square)); } };
     squares.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       const { square } = under(e);
@@ -113,6 +123,7 @@ export class FlatBoard {
       if (e.key === 'Escape') hand.choose(null);
       if (!step || !from) return;
       e.preventDefault();
+      if (this.root.classList.contains('turned')) { step[0] *= -1; step[1] *= -1; }
       const next = this.buttons.get('abcdefgh'[from.charCodeAt(0) - 97 + step[0]] + (+from[1] + step[1]));
       if (!next) return;
       e.target.tabIndex = -1;

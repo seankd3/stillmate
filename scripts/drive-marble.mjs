@@ -41,7 +41,7 @@ const says = (start) => page.waitForFunction((t) => document.querySelector('#say
 const sharp = (samples) => page.waitForFunction((n) => (window.learn?.marble ?? window.game).view.developed >= n, samples).catch(() => log('never got sharp'));
 
 if (what === 'lesson') {
-  await page.addInitScript(() => localStorage.setItem('stillmate-lessons', JSON.stringify({ prefs: { board: 'marble', sound: false }, italian: { step: 3, missed: [] } })));
+  await page.addInitScript(() => localStorage.setItem('stillmate-lessons', JSON.stringify({ prefs: { board: 'marble', sound: false }, italian: { step: 3 } })));
   await page.goto(`${origin}/learn.html`);
   await page.waitForFunction(() => window.learn?.marble || document.querySelector('#swap').hidden);
   if (!await page.evaluate(() => Boolean(learn.marble))) throw new Error(`fell back to the flat board: ${problems.join(' | ')}`);

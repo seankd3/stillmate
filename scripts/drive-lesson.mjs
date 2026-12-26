@@ -12,13 +12,13 @@ const [, , name, first = 0, end = lesson.steps.length] = process.argv, phone = n
 mkdirSync('shots', { recursive: true });
 const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome-stable', headless: true, args: ['--no-sandbox', '--disable-gpu'] });
 const context = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } : { viewport: { width: 1440, height: 900 } });
-await context.addInitScript((step) => { if (!localStorage.getItem('stillmate-lessons')) localStorage.setItem('stillmate-lessons', JSON.stringify({ prefs: { board: 'flat', sound: false }, italian: { step, missed: [] } })); }, name === 'practice' ? lesson.steps.length : +first);
+await context.addInitScript((step) => { if (!localStorage.getItem('stillmate-lessons')) localStorage.setItem('stillmate-lessons', JSON.stringify({ prefs: { board: 'flat', sound: false }, italian: { step } })); }, name === 'practice' ? lesson.steps.length : +first);
 const page = await context.newPage();
 const problems = [];
 page.on('pageerror', (e) => problems.push(e.stack));
 page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
 page.setDefaultTimeout(20000);
-await page.goto(process.env.URL || 'http://127.0.0.1:4396/learn.html');
+await page.goto(`${process.env.URL || 'http://127.0.0.1:4396/learn.html'}#lesson`);
 
 const says = (text) => page.waitForFunction((t) => document.querySelector('#say').textContent === t, text).catch(async () => { throw new Error(`expected "${text}" but saw "${await page.textContent('#say')}"`); });
 const button = (label) => page.locator('#buttons button', { hasText: label }).first().click();
@@ -78,7 +78,9 @@ console.log(name, 'steps done');
 
 const practises = name !== 'steps' && +end === lesson.steps.length;
 const queue = !practises ? [] : [...lesson.practice];
+if (practises) { await says('That’s the whole idea. Take the middle, bring out your pieces, tuck your king away. Now play it against moves real people make.'); await button('Practise positions'); }
 let slip = !phone;
+const slipped = slip ? queue[0] : null;
 while (queue.length) {
   const p = queue.shift();
   await says(p.say);
@@ -89,13 +91,13 @@ while (queue.length) {
     await shows(p.at);
   }
   for (let i = 0; i < sans.length; i += 2) await move(join(p.at, ...sans.slice(0, i)), sans[i]);
-  await says(slip ? `${p.right} This one will come back.` : p.right);
+  await says(slip ? `${p.right} You’ll see this one again.` : p === slipped ? p.right : `${p.right} Back tomorrow.`);
   if (slip) queue.push(p);
   if (queue.length === 5) { await page.waitForTimeout(400); await shot('practice'); }
   slip = false;
   await button(queue.length ? 'Next' : 'Finish');
 }
-if (practises) await says(`Done. You solved ${phone ? 8 : 7} of 8 on the first try. Take the middle, bring out your pieces, tuck your king away. Now try it in a real game.`);
+if (practises) await says(`Done. You solved ${phone ? 8 : 7} of 8 with no help. The next ones come back tomorrow.`);
 await shot('end');
 const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
 if (wide > 0) problems.push(`page is ${wide}px too wide`);

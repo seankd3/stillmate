@@ -66,11 +66,20 @@ export class MarbleBoard {
   arrange(moves, options) { return this.pieces.arrange(moves, options); }
   resize() { this.view.resize(this.canvas.clientWidth, this.canvas.clientHeight, Math.min(devicePixelRatio, 2)); }
 
+  home = HOME;
+  /** Sits on this side of the table. */
+  face(side, ms) {
+    const turn = ([x, y, z]) => (side === 'b' ? [x, y, -z] : [x, y, z]), home = { eye: turn(HOME.eye), at: turn(HOME.at), fov: HOME.fov };
+    if (home.eye[2] === this.home.eye[2]) return;
+    this.home = home;
+    if (!this.along) this.table.fly(home, ms);
+  }
+
   /** Looks down the line from one square to another, such as "c4f7", or at the whole board. */
   look(along) {
     if (along === this.along) return;
     this.along = along;
-    if (!along) { this.table.fly(HOME); return; }
+    if (!along) { this.table.fly(this.home); return; }
     const from = squarePosition(along.slice(0, 2)), to = squarePosition(along.slice(2));
     const back = from.clone().sub(to).setY(0).normalize();
     const eye = from.clone().addScaledVector(back, 0.34).setY(BOARD_Y + 0.36);

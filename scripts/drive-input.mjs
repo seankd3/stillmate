@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import lesson from '../src/lessons/italian.js';
 const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome-stable', headless: true, args: ['--no-sandbox', '--disable-gpu'] });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-await page.addInitScript(() => { if (!localStorage.getItem('stillmate-lessons')) localStorage.setItem('stillmate-lessons', JSON.stringify({ prefs: { board: 'flat', sound: false }, italian: { step: 1, missed: [] } })); });
+await page.addInitScript(() => { if (!localStorage.getItem('stillmate-lessons')) localStorage.setItem('stillmate-lessons', JSON.stringify({ prefs: { board: 'flat', sound: false }, italian: { step: 1 } })); });
 await page.goto(process.env.URL || 'http://127.0.0.1:4396/learn.html');
 const says = (text) => page.waitForFunction((t) => document.querySelector('#say').textContent === t, text, { timeout: 20000 });
 const label = (s) => page.getAttribute(`button[data-square=${s}]`, 'aria-label');

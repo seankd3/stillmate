@@ -1,33 +1,19 @@
 // Asks Stockfish whether each lesson gives sound advice. Good moves must stay close to the best one and tempting mistakes
 // must cost something. Scores are in pawns, for White, who is the learner.
-import { spawn } from 'node:child_process';
 import { Chess } from 'chess.js';
 import lesson from '../src/lessons/italian.js';
+import { NodeEngine } from './engine.mjs';
 
 const DEPTH = Number(process.env.DEPTH) || 12, GOOD = 0.6, BAD = 0.6;
 
-class Analyst {
-  #out = '';
-  constructor() {
-    this.engine = spawn(process.execPath, ['node_modules/stockfish/bin/stockfish-19-lite-single.js']);
-    this.engine.stdout.on('data', (d) => { this.#out += d; if (/^bestmove.*\n/m.test(this.#out)) this.#done(); });
-    this.engine.stdin.write('uci\n');
-  }
-  /** White's score in pawns after these moves. A forced mate counts as 100. */
-  async score(line) {
-    const c = new Chess();
-    for (const m of line.split(' ').filter(Boolean)) c.move(m);
-    const sign = c.turn() === 'w' ? 1 : -1;
-    if (c.isCheckmate()) return -100 * sign;
-    this.#out = '';
-    const finished = new Promise((r) => { this.#done = r; });
-    this.engine.stdin.write(`ucinewgame\nposition fen ${c.fen()}\ngo depth ${DEPTH}\n`);
-    await finished;
-    const [, kind, value] = [...this.#out.matchAll(/score (cp|mate) (-?\d+)/g)].at(-1);
-    return sign * (kind === 'mate' ? Math.sign(value) * 100 : value / 100);
-  }
-  #done = () => {};
-  stop() { this.engine.kill(); }
+/** White's score in pawns after these moves. A forced mate counts as 100. */
+async function score(engine, line) {
+  const c = new Chess();
+  for (const m of line.split(' ').filter(Boolean)) c.move(m);
+  const sign = c.turn() === 'w' ? 1 : -1;
+  if (c.isCheckmate()) return -100 * sign;
+  const found = await engine.analyse(c.fen(), { depth: DEPTH });
+  return sign * (found.mate ? Math.sign(found.mate) * 100 : found.score / 100);
 }
 
 const jobs = [];
@@ -38,9 +24,9 @@ for (const step of lesson.steps.filter((s) => s.answer)) {
 for (const p of lesson.practice) jobs.push({ at: p.at, san: p.solution.split(' ')[0], kind: 'wins' });
 const waiting = [...jobs];
 await Promise.all(Array.from({ length: 4 }, async () => {
-  const analyst = new Analyst();
-  for (let j; (j = waiting.shift());) j.score = await analyst.score(`${j.at} ${j.san ?? ''}`);
-  analyst.stop();
+  const engine = new NodeEngine();
+  for (let j; (j = waiting.shift());) j.score = await score(engine, `${j.at} ${j.san ?? ''}`);
+  engine.stop();
 }));
 
 let wrong = 0;

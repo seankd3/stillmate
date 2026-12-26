@@ -14,6 +14,7 @@
     "start": "node scripts/serve.mjs",
     "test": "node --test test/",
     "check-lessons": "node scripts/check-lessons.mjs",
+    "read-coach": "node scripts/read-coach.mjs",
     "narration": "node scripts/narration.mjs"
   },
   "dependencies": {
