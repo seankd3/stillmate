@@ -80,7 +80,7 @@ if (what === 'lesson') {
   await move('e2', 'e4');
   await says('Black takes space too.');
   await sharp(8); await shot('coached');
-  await sharp(200); await shot('coached-sharp');
+  await sharp(60); await shot('coached-sharp');
   log('samples', await page.evaluate(() => learn.marble.view.developed));
 } else {
   await page.addInitScript(() => localStorage.setItem('stillmate', JSON.stringify({ settings: { side: 'w', level: 0, sound: false }, moves: [], started: true })));
