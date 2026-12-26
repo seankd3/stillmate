@@ -1,0 +1,41 @@
+// Checks dragging and the keyboard on the flat board, and that a reload keeps your place.
+import { chromium } from 'playwright-core';
+import assert from 'node:assert/strict';
+import lesson from '../src/lessons/italian.js';
+const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome-stable', headless: true, args: ['--no-sandbox', '--disable-gpu'] });
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+await page.addInitScript(() => { if (!localStorage.getItem('stillmate-lessons')) localStorage.setItem('stillmate-lessons', JSON.stringify({ prefs: { board: 'flat', sound: false }, italian: { step: 1, missed: [] } })); });
+await page.goto(process.env.URL || 'http://127.0.0.1:4396/learn.html');
+const says = (text) => page.waitForFunction((t) => document.querySelector('#say').textContent === t, text, { timeout: 20000 });
+const label = (s) => page.getAttribute(`button[data-square=${s}]`, 'aria-label');
+const drag = async (from, to) => {
+  const [a, b] = await Promise.all([from, to].map((s) => page.locator(`button[data-square=${s}]`).boundingBox()));
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 8 });
+  await page.mouse.up();
+};
+const [, first, second] = lesson.steps;
+await says(first.say);
+await page.waitForTimeout(800);
+await drag('e2', 'e6'); // not a legal move, so the pawn goes home
+assert.equal(await label('e2'), 'e2, white pawn');
+await says(first.say);
+await drag('e2', 'e4');
+await says(first.right);
+assert.equal(await label('e4'), 'e4, white pawn');
+const [pawn, square] = await page.evaluate(() => [document.querySelector('.pieces img[data-square=e4]'), document.querySelector("button[data-square=e4]")].map((e) => { const b = e.getBoundingClientRect(); return [Math.round(b.x), Math.round(b.y)]; }));
+assert.ok(Math.hypot(pawn[0] - square[0], pawn[1] - square[1]) < 3, 'the dropped pawn sits on its square');
+console.log('drag works');
+await page.locator('#buttons button').first().click();
+await says(second.say);
+await page.waitForTimeout(1200);
+await page.reload();
+await says(second.say);
+await page.waitForTimeout(1200);
+console.log('reload keeps your place');
+await page.locator('button[data-square=e2]').focus();
+for (const k of ['ArrowRight', 'ArrowRight', 'ArrowDown', 'Enter', 'ArrowUp', 'ArrowUp', 'ArrowLeft', 'Enter']) await page.keyboard.press(k);
+await says(second.right);
+console.log('keyboard works');
+await browser.close();
