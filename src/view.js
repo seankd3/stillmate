@@ -54,6 +54,8 @@ export class View extends THREE.EventDispatcher {
     this.presentDirty = true;
     this.overlay = new THREE.Scene();
     this.samples = 0;
+    this.pace = 16;
+    this.lastFrame = performance.now();
     /** The most pixels to trace. */
     this.budget = 2.3e6;
   }
@@ -255,9 +257,9 @@ export class View extends THREE.EventDispatcher {
         // light around this spot in the old picture, for surfaces the picture never saw
         const seen = vec3(0).toVar(), drawn = vec3(0).toVar();
         for (let i = 0; i < 12; i++) {
-          const r = 8 + 5 * i, a = i * 2.39996;
+          const r = 10 + 14 * i, a = i * 2.39996;
           const tap = from.add(vec2(Math.cos(a) * r, Math.sin(a) * r).mul(spread));
-          const near = float(1).sub(smoothstep(0.02, 0.07, distance(point, wasThen.sample(tap).xyz)));
+          const near = float(1).sub(smoothstep(0.03, 0.12, distance(point, wasThen.sample(tap).xyz)));
           seen.addAssign(picture.sample(tap).rgb.mul(near));
           drawn.addAssign(litThen.sample(tap).rgb.mul(near));
         }
@@ -273,6 +275,12 @@ export class View extends THREE.EventDispatcher {
             const tap = from.add(vec2(x, y).mul(spread));
             const same = isRoom.select(depthThen.sample(tap).r.greaterThanEqual(1).select(float(1), float(0)), float(1).sub(smoothstep(0.012, 0.03, distance(point, wasThen.sample(tap).xyz))));
             trust.mulAssign(same);
+          }
+        }).Else(() => {
+          // the view held still but a piece left or arrived here, and its blurred edge spills onto its surroundings
+          for (const [x, y] of [[3, 0], [-3, 0], [0, 3], [0, -3]]) {
+            const step = vec2(x, y).mul(spread);
+            trust.mulAssign(float(1).sub(smoothstep(0.012, 0.03, distance(was.sample(at.add(step)).xyz, wasThen.sample(from.add(step)).xyz))));
           }
         });
         const ratio = clamp(current.add(0.004).div(litThen.sample(from).rgb.add(0.004)), 0.15, 4);
@@ -447,6 +455,9 @@ export class View extends THREE.EventDispatcher {
         this.traceStart = now;
       }
       if (!this.developed && this.steadyFrames < STEADY_FRAMES) this.#settle();
+      // when frames come slowly for other reasons, trace more in each one
+      this.pace += (Math.min(400, now - this.lastFrame) - this.pace) * 0.15;
+      this.tracer.targetFrameTime = Math.min(110, Math.max(26, this.pace * 0.6));
       if (!this.finished) this.tracer.renderSample();
     }
     if (this.fade < 1 && this.developed) {

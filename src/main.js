@@ -51,9 +51,13 @@ const showSettings = () => {
 showSettings();
 body.classList.add('setup');
 
-// When other apps have filled the graphics card, start again with smaller textures
-const tight = { get on() { try { return sessionStorage.getItem('tight') === '1'; } catch { return false; } }, set on(v) { try { sessionStorage.setItem('tight', v ? '1' : ''); } catch { /* private window */ } } };
-const compact = params.has('compact') || tight.on;
+// When other apps have filled the graphics card, start again with smaller textures and stay that way for a day
+const DAY = 864e5;
+const memory = { get: (box, key) => { try { return box().getItem(key); } catch { return null; } }, set: (box, key, value) => { try { box().setItem(key, value); return true; } catch { return false; } } };
+const local = () => localStorage, session = () => sessionStorage;
+const compact = params.has('compact') || Date.now() - Number(memory.get(local, 'marble-chess-tight')) < DAY;
+const resuming = memory.get(session, 'resume') === '1';
+memory.set(session, 'resume', '');
 const stage = new Stage({ compact });
 const view = new View(stage);
 view.budget = compact ? 1.6e6 : 2.3e6;
@@ -62,8 +66,11 @@ view.addEventListener('full', () => {
   if (full) return;
   full = true;
   view.destroy();
-  if (!compact) { tight.on = true; if (tight.on) { setTimeout(() => location.reload(), 1200); return; } }
-  tight.on = false;
+  if (!compact && memory.set(local, 'marble-chess-tight', Date.now())) {
+    if (started && !body.classList.contains('setup')) memory.set(session, 'resume', '1');
+    setTimeout(() => location.reload(), 1200);
+    return;
+  }
   fault(new Error('The graphics card is out of memory. Close other apps that use it, then reload this page.'));
 });
 const { camera, focus } = view;
@@ -431,7 +438,7 @@ async function main() {
   view.addEventListener('picture', ({ samples, last }) => { $('#quality').textContent = last ? 'Fully developed' : `Developing, ${samples} of 512`; });
   describe();
   $('#resume').hidden = !started;
-  if (params.has('play')) { body.classList.remove('setup'); fly(VIEWS[+params.get('view') || 0](), 0); if (started) sync({ instant: true }); }
+  if (params.has('play') || (resuming && started)) { body.classList.remove('setup'); fly(VIEWS[+params.get('view') || 0](), 0); if (started) sync({ instant: true }); }
   else fly(MENU_VIEW, 0);
 
   let before = performance.now(), shown = false;
