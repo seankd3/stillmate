@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Learn the Italian Game | Stillmate</title>
+<meta name="description" content="A playable chess opening lesson. You make the moves, and the board shows you why they work.">
+<link rel="icon" href="./icon.svg">
+<link rel="stylesheet" href="/src/learn.css">
+</head>
+<body>
+<main>
+  <section id="panel" aria-label="Lesson">
+    <a href="./">Stillmate</a>
+    <h1 id="title"></h1>
+    <progress id="progress" value="0" max="1" aria-labelledby="part"></progress>
+    <p id="part"></p>
+    <p id="say" role="status" aria-live="polite"></p>
+    <div id="buttons"></div>
+    <footer><button id="swap">Marble board</button><button id="sound" aria-pressed="true">Sound</button><button id="restart">Start over</button></footer>
+  </section>
+  <section id="board" aria-label="Board">
+    <canvas id="view" hidden></canvas>
+    <div id="flat"></div>
+  </section>
+</main>
+<script type="module" src="/src/learn.js"></script>
+</body>
+</html>

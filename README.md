@@ -13,6 +13,7 @@ into the white marble and reflecting in the polish. Nothing is rendered ahead of
 - Four rooms, one lit only by candles
 - Photo mode: click to focus, set the blur and the light, save the picture
 - Hints, take back, and a saved game
+- A playable opening lesson, the Italian Game, on the marble board or a flat one that also works on phones
 
 You need a computer with a graphics card and a browser with WebGPU, such as Chrome or Edge. It uses about 2 GB of
 graphics memory, or less with smaller textures, which it switches to by itself. If even that does not fit, it draws the
@@ -44,12 +45,24 @@ U take back, H hint, V view, R room, P photo mode, M sound, N or Esc menu.
 
 `npm run scans` downloads the original scans again and packs them into `public/scans`.
 
+## Lessons
+
+`learn.html` plays a lesson. A lesson is data in `src/lessons`: positions, a question, good answers, tempting mistakes with
+the moves that punish them, and practice positions.
+
+- `src/learn.js` runs the lesson. `src/boards` holds the marble board and the flat one, and `src/hand.js` picks up pieces on both.
+- `npm test` checks that every move is legal. `npm run check-lessons` checks the advice against Stockfish.
+- `npm run narration` prints the lesson as a script for someone to read aloud.
+- `node scripts/drive-lesson.mjs` plays the whole lesson in a real browser.
+
 ## Credits
 
 - Models and rooms: [Poly Haven](https://polyhaven.com), CC0
 - Chess engine: [Stockfish.js](https://github.com/nmrugg/stockfish.js), GPL-3.0
 - Path tracer: [three-gpu-pathtracer](https://github.com/gkjohnson/three-gpu-pathtracer), MIT, on [three.js](https://threejs.org), MIT
 - Denoiser: [Intel Open Image Denoise](https://www.openimagedenoise.org) weights, Apache-2.0
+- Practice positions: [Lichess puzzle database](https://database.lichess.org), CC0
+- Flat pieces: [Colin M.L. Burnett](https://en.wikipedia.org/wiki/User:Cburnett), GPL-2.0 or later
 - Rules: [chess.js](https://github.com/jhlywa/chess.js), BSD-2-Clause
 - Typeface: Newsreader, OFL
 

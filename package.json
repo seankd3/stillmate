@@ -12,7 +12,9 @@
     "prebuild": "node scripts/copy-engine.mjs",
     "build": "vite build",
     "start": "node scripts/serve.mjs",
-    "test": "node --test test/"
+    "test": "node --test test/",
+    "check-lessons": "node scripts/check-lessons.mjs",
+    "narration": "node scripts/narration.mjs"
   },
   "dependencies": {
     "@fontsource-variable/newsreader": "^6.0.0",
