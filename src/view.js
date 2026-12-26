@@ -21,6 +21,9 @@ import { initUNetFromURL } from 'oidn-webgpu';
 const LADDER = [[8, 'fast'], [32, 'fast'], [128, 'fine'], [512, 'fine']];
 const SETTLE_MS = 90;
 const FADE_MS = 420;
+const STEADY_FRAMES = 24; // shifted frames averaged while the first traced picture is on its way
+const SLOW_MS = 5000; // a first picture slower than this lowers the resolution
+const LEAST_PIXELS = 1.2e6;
 
 const halfTarget = () => new THREE.RenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
 
@@ -146,6 +149,7 @@ export class View extends THREE.EventDispatcher {
    */
   resize(width, height, ratio) {
     const { renderer, camera } = this;
+    this.window = [width, height, ratio];
     renderer.setPixelRatio(ratio);
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
@@ -197,7 +201,7 @@ export class View extends THREE.EventDispatcher {
     this.texel.value.set(1 / target.width, 1 / target.height);
     renderer.setMRT(this.gbuffer);
     renderer.setRenderTarget(this.now);
-    renderer.render(stage.scene, camera);
+    renderer.render(stage.scene, this.steady ?? camera);
     renderer.setMRT(null);
     renderer.setRenderTarget(this.lit.now);
     this.light.render(renderer);
@@ -231,7 +235,7 @@ export class View extends THREE.EventDispatcher {
     const picture = texture(this.picture.texture);
     const u = this.reproject = {
       inverse: uniform(new THREE.Matrix4()), then: uniform(new THREE.Matrix4()), eye: uniform(new THREE.Vector3()),
-      eyeThen: uniform(new THREE.Vector3()), has: uniform(0), spread: uniform(new THREE.Vector2()),
+      eyeThen: uniform(new THREE.Vector3()), has: uniform(0), spread: uniform(new THREE.Vector2()), shift: uniform(new THREE.Vector2()),
     };
     const quad = this.compose = new THREE.QuadMesh(new THREE.NodeMaterial());
     quad.material.fragmentNode = Fn(() => {
@@ -245,7 +249,7 @@ export class View extends THREE.EventDispatcher {
       const point = isRoom.select(u.eyeThen.add(ray.mul(50)), was.sample(at).xyz);
       const clip = u.then.mul(vec4(point, 1));
       const ndc = clip.xy.div(clip.w);
-      const from = vec2(ndc.x.mul(0.5).add(0.5), float(0.5).sub(ndc.y.mul(0.5)));
+      const from = vec2(ndc.x.mul(0.5).add(0.5), float(0.5).sub(ndc.y.mul(0.5))).sub(u.shift);
       const inside = abs(ndc.x).lessThan(1).and(abs(ndc.y).lessThan(1)).and(clip.w.greaterThan(0)).and(u.has.greaterThan(0));
       If(inside, () => {
         // light around this spot in the old picture, for surfaces the picture never saw
@@ -343,11 +347,7 @@ export class View extends THREE.EventDispatcher {
   #develop() {
     if (this.moved || this.traceDirty) return;
     const { renderer, stage, camera, reproject } = this;
-    renderer.setRenderTarget(this.heldNext);
-    this.hold.render(renderer);
-    renderer.setRenderTarget(null);
-    [this.held, this.heldNext] = [this.heldNext, this.held];
-    this.heldNode.value = this.held.texture;
+    this.#keep(this.fadeNode.value);
     this.tracer.renderTo(this.picture);
     if (this.rung === 0) {
       for (const [source] of stage.pairs) (source.userData.was ??= new THREE.Matrix4()).copy(source.matrixWorld);
@@ -362,13 +362,17 @@ export class View extends THREE.EventDispatcher {
     this.fade = 0;
     this.lastFrame = performance.now();
     this.developed = LADDER[this.rung][0];
+    // the very first picture also waits for shaders to compile, so it says nothing about speed
+    if (this.rung === 0 && this.warm) this.slow = performance.now() - this.traceStart > SLOW_MS && this.budget > LEAST_PIXELS;
+    this.warm = true;
     this.dispatchEvent({ type: 'picture', samples: this.developed, last: this.rung === LADDER.length - 1 });
     if (this.rung < LADDER.length - 1) this.#setRung(this.rung + 1);
     else this.finished = true;
   }
 
   #compose() {
-    const { renderer, camera, reproject } = this;
+    const { renderer, reproject } = this;
+    const camera = this.steady ?? this.camera;
     if (!this.hasPicture) reproject.has.value = 0;
     reproject.inverse.value.multiplyMatrices(camera.matrixWorld, camera.projectionMatrixInverse);
     reproject.eye.value.copy(camera.position);
@@ -379,6 +383,45 @@ export class View extends THREE.EventDispatcher {
     this.presentDirty = true;
   }
 
+  /**
+   * Nothing moves but no traced picture is ready: average frames shifted by parts of a pixel, each with the sun nudged.
+   * Edges become smooth and shadows soft.
+   */
+  #settle() {
+    const { camera, stage: { sun }, reproject, now: { width, height } } = this;
+    const halton = (i, base) => { let f = 1, r = 0; while (i > 0) { f /= base; r += f * (i % base); i = Math.floor(i / base); } return r; };
+    const n = ++this.steadyFrames;
+    const x = halton(n, 2) - 0.5, y = halton(n, 3) - 0.5;
+    const home = sun.position.clone();
+    const angle = n * 2.39996, radius = 0.075 * Math.sqrt(n / STEADY_FRAMES);
+    sun.position.x += Math.cos(angle) * radius;
+    sun.position.z += Math.sin(angle) * radius;
+    sun.shadow.needsUpdate = true;
+    this.steady = camera.clone(false);
+    this.steady.setViewOffset(width, height, x, y, width, height);
+    this.steady.updateMatrixWorld();
+    reproject.shift.value.set(x / width, y / height);
+    this.#drawRaster('now');
+    this.#compose();
+    this.#keep(1 / n);
+    this.steady = null;
+    reproject.shift.value.set(0, 0);
+    sun.position.copy(home);
+    sun.shadow.needsUpdate = true;
+    this.fade = 0;
+  }
+
+  /** Blends the newest picture into the held one. */
+  #keep(amount) {
+    const { renderer } = this;
+    this.fadeNode.value = amount;
+    renderer.setRenderTarget(this.heldNext);
+    this.hold.render(renderer);
+    renderer.setRenderTarget(null);
+    [this.held, this.heldNext] = [this.heldNext, this.held];
+    this.heldNode.value = this.held.texture;
+  }
+
   frame() {
     const now = performance.now();
     if (this.moved) {
@@ -387,11 +430,13 @@ export class View extends THREE.EventDispatcher {
       this.#drawRaster('now');
       this.#compose();
       this.fade = 1;
+      this.steadyFrames = 0;
       this.moved = false;
       this.overlayDirty = true;
     } else if (this.ready && now - this.lastMove > SETTLE_MS) {
       if (this.traceDirty) {
         this.traceDirty = false;
+        if (this.slow) { this.slow = false; this.budget = Math.max(LEAST_PIXELS, this.budget * 0.7); this.resize(...this.window); return; }
         this.finished = false;
         this.developed = 0;
         this.stage.syncTrace();
@@ -399,10 +444,12 @@ export class View extends THREE.EventDispatcher {
         this.tracer.updateCamera();
         this.tracer.updateTransforms();
         this.#setRung(0);
+        this.traceStart = now;
       }
+      if (!this.developed && this.steadyFrames < STEADY_FRAMES) this.#settle();
       if (!this.finished) this.tracer.renderSample();
     }
-    if (this.fade < 1) {
+    if (this.fade < 1 && this.developed) {
       this.fade = Math.min(1, this.fade + Math.min(50, now - this.lastFrame) / FADE_MS);
       this.presentDirty = true;
     }
