@@ -1,0 +1,27 @@
+{
+  "name": "marble-chess",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "assets": "node scripts/fetch-assets.mjs && node scripts/copy-engine.mjs",
+    "dev": "vite",
+    "build": "vite build",
+    "start": "vite preview --host 127.0.0.1 --port 4390",
+    "test": "node --test test/"
+  },
+  "dependencies": {
+    "@fontsource-variable/newsreader": "^6.0.0",
+    "@pmndrs/upscaler": "^0.6.2",
+    "chess.js": "^1.4.0",
+    "oidn-webgpu": "^0.7.1",
+    "stockfish": "^19.0.2",
+    "three": "^0.187.0",
+    "three-gpu-pathtracer": "^0.0.31",
+    "three-mesh-bvh": "^0.10.1"
+  },
+  "devDependencies": {
+    "vite": "^8.4.6",
+    "playwright-core": "^1.66.1"
+  }
+}

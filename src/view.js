@@ -1,0 +1,377 @@
+// Turns the stage into pictures.
+//
+// Still scenes are path traced: real light transport, denoised, refining for as long as nothing moves. While something
+// moves there is no time to trace, so the last traced picture is carried along. Every surface point is looked up where it
+// was in that picture and its light is corrected by how much the rasterized light changed there. Surfaces the picture
+// never saw use the rasterized light directly.
+import * as THREE from 'three/webgpu';
+import {
+  Fn, If, abs, clamp, distance, exp, float, max, mix, mrt, normalView, output, positionLocal, renderOutput, smoothstep, texture,
+  uniform, uv, vec2, vec3, vec4, fract, sin, dot,
+} from 'three/tsl';
+import { ao } from 'three/addons/tsl/display/GTAONode.js';
+import { bloom } from 'three/addons/tsl/display/BloomNode.js';
+import { WebGPUPathTracer, OIDNDenoiser } from 'three-gpu-pathtracer/webgpu';
+import { PhysicalCamera } from 'three-gpu-pathtracer';
+import { GenerateMeshBVHWorker } from 'three-mesh-bvh/worker';
+import { initUNetFromURL } from 'oidn-webgpu';
+
+// Samples per pixel at which a finished picture is shown, and the denoiser network that suits each
+const LADDER = [[8, 'fast'], [32, 'fast'], [128, 'fine'], [512, 'fine']];
+const SETTLE_MS = 90;
+const FADE_MS = 420;
+
+const halfTarget = () => new THREE.RenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
+
+/** Colour, where each point was in the traced picture, normals and depth. */
+function geometryTarget() {
+  const target = new THREE.RenderTarget(1, 1, { count: 3, type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(1, 1, THREE.FloatType) });
+  ['output', 'was', 'normal'].forEach((name, i) => { target.textures[i].name = name; });
+  target.textures[1].type = THREE.FloatType;
+  target.textures[1].minFilter = target.textures[1].magFilter = THREE.NearestFilter;
+  return target;
+}
+
+export class View extends THREE.EventDispatcher {
+  constructor(stage) {
+    super();
+    this.stage = stage;
+    this.camera = new PhysicalCamera(28, 1, 0.02, 100);
+    this.camera.fStop = 9;
+    this.focus = new THREE.Vector3(0, 1.02, 0);
+    this.moved = true;
+    this.lastMove = 0;
+    this.traceDirty = true;
+    this.hasPicture = false;
+    this.rung = 0;
+    this.fade = 1;
+    this.presentDirty = true;
+    this.overlay = new THREE.Scene();
+    this.samples = 0;
+  }
+
+  async init(canvas) {
+    const { stage } = this;
+    const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
+    if (!adapter) throw new Error('This game needs WebGPU. Try a current Chrome or Edge with hardware acceleration on.');
+    const renderer = this.renderer = new THREE.WebGPURenderer({ canvas, antialias: false, trackTimestamp: true, powerPreference: 'high-performance' });
+    await renderer.init();
+    renderer.backend.device.addEventListener('uncapturederror', ({ error }) => {
+      if (error instanceof GPUOutOfMemoryError) this.dispatchEvent({ type: 'full' });
+    });
+    renderer.backend.device.lost.then(({ reason }) => { if (reason !== 'destroyed') this.dispatchEvent({ type: 'full' }); });
+    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.#buildRaster();
+    this.#buildComposite();
+    this.#buildPresent();
+
+    const tracer = this.tracer = new WebGPUPathTracer(renderer);
+    tracer.renderToCanvas = false;
+    tracer.dynamicLowRes = false;
+    tracer.renderDelay = 0;
+    tracer.fadeDuration = 1;
+    tracer.maxBounces = 6;
+    tracer.targetFrameTime = 26;
+    tracer.setBVHWorker(GenerateMeshBVHWorker);
+    const denoiser = (file) => {
+      const d = new OIDNDenoiser({ initUNetFromURL, auxWeightsUrl: `/oidn/${file}.tza` });
+      d.addEventListener('error', ({ error }) => console.error('Denoiser failed', error));
+      return d;
+    };
+    this.denoisers = { fast: denoiser('rt_hdr_alb_nrm'), fine: denoiser('rt_hdr_calb_cnrm_large') };
+    this.#setRung(0);
+    tracer.addEventListener('complete', () => this.#develop());
+    tracer.addEventListener('progress', (e) => {
+      if (e.stage === 'compiling' && !this.freed) { this.freed = true; stage.freeSharpTextures(); } 
+      if (e.samples) this.samples = e.samples.avg;
+    });
+  }
+
+  /** Call after objects are added to the stage, and once at the start. */
+  async rebuild() {
+    this.ready = false;
+    this.freed = false;
+    this.stage.mirror();
+    await this.tracer.setScene(this.stage.traceScene, this.camera);
+    this.ready = true;
+    this.touch();
+  }
+
+  setRoom(room) {
+    this.exposure.value = room.exposure;
+    this.hasPicture = false;
+    if (this.ready) this.tracer.updateEnvironment();
+    this.touch();
+  }
+
+  /** Something moved: carry the last picture until it holds still. */
+  touch() {
+    this.moved = true;
+    this.lastMove = performance.now();
+    this.traceDirty = true;
+  }
+
+  /** Only the drawn-on marks changed, so the traced picture still holds. */
+  touchOverlay() { this.overlayDirty = this.presentDirty = true; }
+
+  resize(width, height, ratio) {
+    const { renderer, camera } = this;
+    renderer.setPixelRatio(ratio);
+    renderer.setSize(width, height, false);
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+    const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+    for (const t of [this.now, this.then, this.lit.now, this.lit.then, this.picture, this.composed, this.held, this.heldNext, this.marks]) t.setSize(size.x, size.y);
+    this.hasPicture = false;
+    this.overlayDirty = true;
+    this.touch();
+  }
+
+  #buildRaster() {
+    this.now = geometryTarget();
+    this.then = geometryTarget();
+    this.lit = { now: halfTarget(), then: halfTarget() };
+    const was = uniform(new THREE.Matrix4()).onObjectUpdate(({ object }, self) => self.value.copy(object.userData.was ?? object.matrixWorld));
+    this.gbuffer = mrt({ output, was: vec4(was.mul(vec4(positionLocal, 1)).xyz, 1), normal: vec4(normalView, 1) });
+    const color = texture(this.now.textures[0]), depth = texture(this.now.depthTexture), normal = texture(this.now.textures[2]);
+    // texture nodes that follow the two frames as they swap
+    this.bindings = [
+      [color, () => this.now.textures[0]], [depth, () => this.now.depthTexture], [normal, () => this.now.textures[2]],
+    ];
+    const occlusion = ao(depth, normal, this.camera);
+    occlusion.radius.value = 0.06;
+    occlusion.thickness.value = 0.05;
+    // four-tap blur hides the sampling pattern
+    const texel = uniform(new THREE.Vector2());
+    this.texel = texel;
+    const shade = Fn(() => {
+      const map = occlusion.getTextureNode();
+      const at = uv();
+      const t = texel.mul(1.5);
+      return map.sample(at.add(t)).r.add(map.sample(at.sub(t)).r, map.sample(at.add(vec2(t.x, t.y.negate()))).r, map.sample(at.add(vec2(t.x.negate(), t.y))).r).mul(0.25);
+    });
+    this.light = new THREE.QuadMesh(new THREE.NodeMaterial());
+    this.light.material.fragmentNode = Fn(() => vec4(color.rgb.mul(depth.r.lessThan(1).select(shade(), float(1))), 1))();
+  }
+
+  #drawRaster(which) {
+    const { renderer, stage, camera } = this;
+    const target = which === 'then' ? this.then : this.now;
+    // the lighting pass always reads `now`, so draw there and swap for the reference picture
+    if (which === 'then') { this.#swap(); }
+    this.texel.value.set(1 / target.width, 1 / target.height);
+    renderer.setMRT(this.gbuffer);
+    renderer.setRenderTarget(this.now);
+    renderer.render(stage.scene, camera);
+    renderer.setMRT(null);
+    renderer.setRenderTarget(this.lit.now);
+    this.light.render(renderer);
+    renderer.setRenderTarget(null);
+    if (which === 'then') { this.#swap(); }
+  }
+
+  #swap() {
+    [this.now, this.then] = [this.then, this.now];
+    [this.lit.now, this.lit.then] = [this.lit.then, this.lit.now];
+    this.#bind();
+  }
+
+  #bind() {
+    for (const [node, get] of this.bindings) node.value = get();
+  }
+
+  #buildComposite() {
+    this.picture = halfTarget();
+    this.composed = halfTarget();
+    this.held = halfTarget();
+    this.heldNext = halfTarget();
+    const lit = texture(this.lit.now.texture), litThen = texture(this.lit.then.texture);
+    const was = texture(this.now.textures[1]), wasThen = texture(this.then.textures[1]);
+    const depth = texture(this.now.depthTexture), depthThen = texture(this.then.depthTexture);
+    this.bindings.push(
+      [lit, () => this.lit.now.texture], [litThen, () => this.lit.then.texture],
+      [was, () => this.now.textures[1]], [wasThen, () => this.then.textures[1]],
+      [depth, () => this.now.depthTexture], [depthThen, () => this.then.depthTexture],
+    );
+    const picture = texture(this.picture.texture);
+    const u = this.reproject = {
+      inverse: uniform(new THREE.Matrix4()), then: uniform(new THREE.Matrix4()), eye: uniform(new THREE.Vector3()),
+      eyeThen: uniform(new THREE.Vector3()), has: uniform(0), spread: uniform(new THREE.Vector2()),
+    };
+    const quad = this.compose = new THREE.QuadMesh(new THREE.NodeMaterial());
+    quad.material.fragmentNode = Fn(() => {
+      const at = uv();
+      const current = lit.sample(at).rgb;
+      const result = current.toVar();
+      const spread = u.spread;
+      const isRoom = depth.sample(at).r.greaterThanEqual(1);
+      const far = u.inverse.mul(vec4(at.x.mul(2).sub(1), float(1).sub(at.y.mul(2)), 1, 1));
+      const ray = far.xyz.div(far.w).sub(u.eye).normalize();
+      const point = isRoom.select(u.eyeThen.add(ray.mul(50)), was.sample(at).xyz);
+      const clip = u.then.mul(vec4(point, 1));
+      const ndc = clip.xy.div(clip.w);
+      const from = vec2(ndc.x.mul(0.5).add(0.5), float(0.5).sub(ndc.y.mul(0.5)));
+      const inside = abs(ndc.x).lessThan(1).and(abs(ndc.y).lessThan(1)).and(clip.w.greaterThan(0)).and(u.has.greaterThan(0));
+      If(inside, () => {
+        // light around this spot in the old picture, for surfaces the picture never saw
+        const seen = vec3(0).toVar(), drawn = vec3(0).toVar();
+        for (let i = 0; i < 12; i++) {
+          const r = 8 + 5 * i, a = i * 2.39996;
+          const tap = from.add(vec2(Math.cos(a) * r, Math.sin(a) * r).mul(spread));
+          const near = float(1).sub(smoothstep(0.02, 0.07, distance(point, wasThen.sample(tap).xyz)));
+          seen.addAssign(picture.sample(tap).rgb.mul(near));
+          drawn.addAssign(litThen.sample(tap).rgb.mul(near));
+        }
+        const filled = current.mul(clamp(seen.add(0.02).div(drawn.add(0.02)), 0.3, 3));
+        const roomThen = depthThen.sample(from).r.greaterThanEqual(1);
+        const reach = distance(point, u.eyeThen);
+        const error = distance(point, wasThen.sample(from).xyz).div(reach.mul(0.004).add(0.0015));
+        const trust = isRoom.select(roomThen.select(float(1), float(0)), roomThen.select(float(0), smoothstep(float(2.5), float(1), error)));
+        const ratio = clamp(current.add(0.004).div(litThen.sample(from).rgb.add(0.004)), 0.15, 4);
+        result.assign(mix(isRoom.select(current, filled), picture.sample(from).rgb.mul(isRoom.select(vec3(1), ratio)), trust));
+      });
+      return vec4(result, 1);
+    })();
+  }
+
+  #buildPresent() {
+    this.exposure = uniform(1);
+    this.fadeNode = uniform(1);
+    this.marks = new THREE.RenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: true });
+    this.heldNode = texture(this.held.texture);
+    const blended = mix(this.heldNode, texture(this.composed.texture), this.fadeNode);
+    this.hold = new THREE.QuadMesh(new THREE.NodeMaterial());
+    this.hold.material.fragmentNode = vec4(blended.rgb, 1);
+
+    // The lens: a breath of glare, a little falloff, fine grain
+    const glare = bloom(blended.mul(this.exposure), 0.06, 0.65, 1.2);
+    const at = uv();
+    const falloff = Fn(() => {
+      const d = at.sub(0.5).mul(vec2(1, 0.8));
+      return exp(dot(d, d).mul(-0.75));
+    })();
+    const grain = fract(sin(dot(at.mul(vec2(1731.7, 1337.3)), vec2(12.9898, 78.233))).mul(43758.5453)).sub(0.5).mul(0.012);
+    const developed = renderOutput(vec4(blended.rgb.mul(this.exposure).add(glare.rgb).mul(falloff), 1), THREE.AgXToneMapping, THREE.SRGBColorSpace);
+    const contrast = developed.rgb.sub(0.5).mul(1.12).add(0.5);
+    const mark = texture(this.marks.texture);
+    // marks tint the stone and keep its veining
+    const luminance = dot(contrast, vec3(0.3, 0.59, 0.11));
+    const tinted = mix(contrast, mark.rgb.div(max(mark.a, 0.001)).mul(luminance.mul(0.7).add(0.42)), mark.a);
+    this.pipeline = new THREE.RenderPipeline(this.renderer);
+    this.pipeline.outputColorTransform = false;
+    this.pipeline.outputNode = vec4(tinted.add(grain), 1);
+    this.occluder = new THREE.MeshBasicNodeMaterial({ colorWrite: false });
+  }
+
+  #drawMarks() {
+    const { renderer, stage, camera } = this;
+    renderer.setRenderTarget(this.marks);
+    renderer.setClearColor(0x000000, 0);
+    renderer.clear();
+    const { background, environment } = stage.scene;
+    stage.scene.background = stage.scene.environment = null;
+    stage.scene.overrideMaterial = this.occluder;
+    const { autoClear } = renderer;
+    renderer.autoClear = false;
+    renderer.shadowMap.enabled = false;
+    renderer.render(stage.scene, camera);
+    renderer.render(this.overlay, camera);
+    renderer.shadowMap.enabled = true;
+    renderer.autoClear = autoClear;
+    stage.scene.overrideMaterial = null;
+    stage.scene.background = background;
+    stage.scene.environment = environment;
+    renderer.setRenderTarget(null);
+  }
+
+  #setRung(i) {
+    this.rung = i;
+    const [samples, network] = LADDER[i];
+    this.tracer.setDenoiser(this.denoisers[network]);
+    this.tracer.maxSamples = samples;
+  }
+
+  /** A traced picture finished: fade it in, then keep refining. */
+  #develop() {
+    if (this.moved || this.traceDirty) return;
+    const { renderer, stage, camera, reproject } = this;
+    renderer.setRenderTarget(this.heldNext);
+    this.hold.render(renderer);
+    renderer.setRenderTarget(null);
+    [this.held, this.heldNext] = [this.heldNext, this.held];
+    this.heldNode.value = this.held.texture;
+    this.tracer.renderTo(this.picture);
+    if (this.rung === 0) {
+      for (const [source] of stage.pairs) (source.userData.was ??= new THREE.Matrix4()).copy(source.matrixWorld);
+      this.#drawRaster('then');
+      this.#drawRaster('now');
+      reproject.then.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      reproject.eyeThen.value.copy(camera.position);
+    }
+    reproject.has.value = 1;
+    this.hasPicture = true;
+    this.#compose();
+    this.fade = 0;
+    this.lastFrame = performance.now();
+    this.developed = LADDER[this.rung][0];
+    this.dispatchEvent({ type: 'picture', samples: this.developed, last: this.rung === LADDER.length - 1 });
+    if (this.rung < LADDER.length - 1) this.#setRung(this.rung + 1);
+    else this.finished = true;
+  }
+
+  #compose() {
+    const { renderer, camera, reproject } = this;
+    if (!this.hasPicture) reproject.has.value = 0;
+    reproject.inverse.value.multiplyMatrices(camera.matrixWorld, camera.projectionMatrixInverse);
+    reproject.eye.value.copy(camera.position);
+    reproject.spread.value.copy(this.texel.value).multiplyScalar(this.now.height / 1080);
+    renderer.setRenderTarget(this.composed);
+    this.compose.render(renderer);
+    renderer.setRenderTarget(null);
+    this.presentDirty = true;
+  }
+
+  frame() {
+    const now = performance.now();
+    if (this.moved) {
+      this.camera.updateMatrixWorld();
+      this.stage.scene.updateMatrixWorld();
+      this.#drawRaster('now');
+      this.#compose();
+      this.fade = 1;
+      this.moved = false;
+      this.overlayDirty = true;
+    } else if (this.ready && now - this.lastMove > SETTLE_MS) {
+      if (this.traceDirty) {
+        this.traceDirty = false;
+        this.finished = false;
+        this.developed = 0;
+        this.stage.syncTrace();
+        this.camera.focusDistance = this.camera.position.distanceTo(this.focus);
+        this.tracer.updateCamera();
+        this.tracer.updateTransforms();
+        this.#setRung(0);
+      }
+      if (!this.finished) this.tracer.renderSample();
+    }
+    if (this.fade < 1) {
+      this.fade = Math.min(1, this.fade + Math.min(50, now - this.lastFrame) / FADE_MS);
+      this.presentDirty = true;
+    }
+    this.lastFrame = now;
+    if (this.overlayDirty) { this.#drawMarks(); this.overlayDirty = false; }
+    if (this.presentDirty) {
+      this.fadeNode.value = this.fade * this.fade * (3 - 2 * this.fade);
+      this.pipeline.render();
+      this.presentDirty = false;
+    }
+  }
+
+  /** The picture on screen as a PNG blob. */
+  photograph() {
+    this.pipeline.render();
+    return new Promise((resolve) => this.renderer.domElement.toBlob(resolve, 'image/png'));
+  }
+}

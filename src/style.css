@@ -1,0 +1,53 @@
+@import '@fontsource-variable/newsreader/opsz.css';
+:root { color-scheme: dark; --ivory: #f3ebdc; --quiet: #f3ebdcb8; --amber: #f2b544; --shade: #0e0a07; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--shade); color: var(--ivory); overflow: hidden; font: 400 17px/1.4 'Newsreader Variable', Georgia, serif; font-optical-sizing: auto; }
+#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; transition: opacity 1.2s ease; }
+.loading #view { opacity: 0; }
+button, input { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 8px 12px; cursor: pointer; border-radius: 4px; }
+button:hover { color: var(--amber); }
+:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+#view:focus-visible { outline: none; }
+[hidden] { display: none !important; }
+
+#status, #moves, #tools, #photo { position: fixed; text-shadow: 0 1px 2px #000c, 0 0 14px #000a; transition: opacity .5s; }
+#status { left: 28px; top: 22px; display: grid; }
+#turn { font-size: 26px; font-weight: 500; line-height: 1.15; }
+#detail { color: var(--quiet); }
+#tools { left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; padding: 40px 16px 14px; background: linear-gradient(#0000, #000a); }
+#tools button[aria-pressed=false] { text-decoration: line-through; color: var(--quiet); }
+#moves { right: 28px; top: 22px; margin: 0; padding: 0; list-style: none; max-height: 45vh; overflow: hidden auto; scrollbar-width: none; font-variant-numeric: tabular-nums; }
+#moves li { display: grid; grid-template-columns: 2.2em 4em 4em; }
+#moves i { font-style: normal; color: var(--quiet); }
+#moves b { font-weight: 600; color: var(--amber); }
+body.setup :is(#status, #moves, #tools), body.photo :is(#status, #moves, #tools), body.loading :is(#status, #moves, #tools) { opacity: 0; visibility: hidden; }
+
+#start { position: fixed; inset: 0 auto 0 0; width: min(470px, 100%); padding: 24px 44px; display: flex; flex-direction: column; justify-content: center; gap: 26px; overflow-y: auto;
+  background: linear-gradient(90deg, #0c0805f0 55%, #0c0805b0 82%, #0c080500); transition: opacity .6s, visibility .6s; z-index: 2; }
+body:not(.setup) #start { opacity: 0; visibility: hidden; }
+h1 { font-size: 52px; line-height: 1; font-weight: 400; margin: 0; letter-spacing: -.02em; }
+form { display: grid; gap: 20px; }
+fieldset { border: 0; margin: 0; padding: 0; }
+legend { padding: 0 0 6px; color: var(--quiet); }
+.choices { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.choices input { position: absolute; opacity: 0; }
+.choices span { display: block; padding: 3px 0; font-size: 20px; color: var(--quiet); border-bottom: 2px solid transparent; cursor: pointer; }
+.choices span:hover { color: var(--ivory); }
+.choices input:checked + span { color: var(--ivory); border-color: var(--amber); }
+.choices input:focus-visible + span { outline: 2px solid var(--amber); outline-offset: 3px; }
+.go { display: flex; gap: 10px; margin-top: 8px; }
+#play { background: var(--ivory); color: #1b120b; padding: 11px 24px; font-size: 19px; font-weight: 500; }
+#play:hover { background: #fff; }
+#loading { margin: 0; color: var(--quiet); }
+body:not(.loading) #loading { display: none; }
+.loading form { display: none; }
+
+#promotion { position: fixed; left: 50%; top: 50%; translate: -50% -50%; display: flex; padding: 10px; background: #0c0805e8; border-radius: 6px; font-size: 21px; z-index: 3; }
+#photo { left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; gap: 20px; padding: 40px 16px 16px; background: linear-gradient(#0000, #000a); }
+#photo label { display: flex; align-items: center; gap: 10px; }
+#photo input { accent-color: var(--amber); }
+#quality { min-width: 11em; color: var(--quiet); font-variant-numeric: tabular-nums; }
+#fault { position: fixed; inset: auto 24px 24px; padding: 16px 20px; background: #3a120c; border-radius: 6px; z-index: 5; }
+@media (max-width: 720px) { #tools button { padding: 6px 8px; font-size: 15px; } #moves { display: none; } #status { left: 18px; top: 14px; } #start { padding: 20px 24px; background: #0c0805d8; } h1 { font-size: 42px; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
