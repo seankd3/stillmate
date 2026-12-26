@@ -237,7 +237,7 @@ export class View extends THREE.EventDispatcher {
     const picture = texture(this.picture.texture);
     const u = this.reproject = {
       inverse: uniform(new THREE.Matrix4()), then: uniform(new THREE.Matrix4()), eye: uniform(new THREE.Vector3()),
-      eyeThen: uniform(new THREE.Vector3()), has: uniform(0), spread: uniform(new THREE.Vector2()), shift: uniform(new THREE.Vector2()),
+      eyeThen: uniform(new THREE.Vector3()), has: uniform(0), spread: uniform(new THREE.Vector2()), beside: uniform(new THREE.Vector2()), shift: uniform(new THREE.Vector2()),
     };
     const quad = this.compose = new THREE.QuadMesh(new THREE.NodeMaterial());
     quad.material.fragmentNode = Fn(() => {
@@ -271,15 +271,15 @@ export class View extends THREE.EventDispatcher {
         const trust = isRoom.select(roomThen.select(float(1), float(0)), roomThen.select(float(0), float(1).sub(smoothstep(1, 2.5, error)))).toVar();
         // where the view shifted, picture pixels beside an edge hold a mix of both sides, so leave them out
         If(distance(from.div(spread), at.div(spread)).greaterThan(0.3), () => {
-          for (const [x, y] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) {
-            const tap = from.add(vec2(x, y).mul(spread));
+          for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const tap = from.add(vec2(x, y).mul(u.beside));
             const same = isRoom.select(depthThen.sample(tap).r.greaterThanEqual(1).select(float(1), float(0)), float(1).sub(smoothstep(0.012, 0.03, distance(point, wasThen.sample(tap).xyz))));
             trust.mulAssign(same);
           }
         }).Else(() => {
           // the view held still but a piece left or arrived here, and its blurred edge spills onto its surroundings
-          for (const [x, y] of [[3, 0], [-3, 0], [0, 3], [0, -3]]) {
-            const step = vec2(x, y).mul(spread);
+          for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const step = vec2(x, y).mul(u.beside);
             trust.mulAssign(float(1).sub(smoothstep(0.012, 0.03, distance(was.sample(at.add(step)).xyz, wasThen.sample(from.add(step)).xyz))));
           }
         });
@@ -384,6 +384,8 @@ export class View extends THREE.EventDispatcher {
     reproject.inverse.value.multiplyMatrices(camera.matrixWorld, camera.projectionMatrixInverse);
     reproject.eye.value.copy(camera.position);
     reproject.spread.value.copy(this.texel.value).multiplyScalar(this.now.height / 1080);
+    // whole pixels: a step that lands between two of them picks either one, and specks appear along edges
+    reproject.beside.value.copy(this.texel.value).multiplyScalar(Math.max(1, Math.round(2.6 * this.now.height / 1080)));
     renderer.setRenderTarget(this.composed);
     this.compose.render(renderer);
     renderer.setRenderTarget(null);
