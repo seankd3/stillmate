@@ -51,22 +51,28 @@ const showSettings = () => {
 showSettings();
 body.classList.add('setup');
 
-// When other apps have filled the graphics card, start again with smaller textures and stay that way for a day
+// When other apps have filled the graphics card, start again with smaller textures and stay that way for a day. If even
+// that does not fit, start again without tracing. That lasts until the next reload, so closing those apps brings it back.
 const DAY = 864e5;
 const memory = { get: (box, key) => { try { return box().getItem(key); } catch { return null; } }, set: (box, key, value) => { try { box().setItem(key, value); return true; } catch { return false; } } };
 const local = () => localStorage, session = () => sessionStorage;
-const compact = params.has('compact') || matchMedia('(pointer: coarse)').matches || Date.now() - Number(memory.get(local, 'stillmate-tight')) < DAY;
+const quick = params.has('quick') || memory.get(session, 'quick') === '1';
+memory.set(session, 'quick', '');
+const compact = quick || params.has('compact') || matchMedia('(pointer: coarse)').matches || Date.now() - Number(memory.get(local, 'stillmate-tight')) < DAY;
 const resuming = memory.get(session, 'resume') === '1';
 memory.set(session, 'resume', '');
 const stage = new Stage({ compact });
-const view = new View(stage);
-view.budget = compact ? 1.6e6 : 2.3e6;
+const view = new View(stage, { traced: !quick });
+view.budget = quick ? 1.2e6 : compact ? 1.6e6 : 2.3e6;
+body.classList.toggle('quick', quick);
+$('#notice').hidden = !quick;
+$('#notice button').onclick = () => { $('#notice').hidden = true; canvas.focus(); };
 let full = false;
 view.addEventListener('full', () => {
   if (full) return;
   full = true;
   view.destroy();
-  if (!compact && memory.set(local, 'stillmate-tight', Date.now())) {
+  if (compact ? !quick && memory.set(session, 'quick', '1') : memory.set(local, 'stillmate-tight', Date.now())) {
     if (started && !body.classList.contains('setup')) memory.set(session, 'resume', '1');
     setTimeout(() => location.reload(), 1200);
     return;
@@ -293,6 +299,11 @@ async function savePicture() {
 const put = (element, text) => { if (element.textContent !== text) element.textContent = text; };
 function photoFrame() {
   const samples = developed();
+  if (quick) {
+    put($('#quality'), 'Quick picture');
+    if (saving && view.settled) savePicture().catch(fault);
+    return;
+  }
   put($('#quality'), samples === 512 ? 'Fully developed' : samples ? `Developing, ${samples} of 512` : 'Developing');
   put($('#save'), saving ? 'Saving when sharp' : 'Save picture');
   if (saving && samples >= SHARP) savePicture().catch(fault);
@@ -470,6 +481,7 @@ async function main() {
 // a saved game waits for the engine only after the player asks to go back to it
 $('#resume').addEventListener('click', () => { if (settings.side !== 'both' && chess.turn() !== settings.side && !thinking) sync().catch(fault); });
 main().catch((error) => {
+  if (full) return; // already starting again, or already explained
   body.classList.toggle('unsupported', Boolean(error.unsupported));
   $('#loading').hidden = true;
   fault(error);

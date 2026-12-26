@@ -15,7 +15,8 @@ into the white marble and reflecting in the polish. Nothing is rendered ahead of
 - Hints, take back, and a saved game
 
 You need a computer with a graphics card and a browser with WebGPU, such as Chrome or Edge. It uses about 2 GB of
-graphics memory, or less with smaller textures, which it switches to by itself.
+graphics memory, or less with smaller textures, which it switches to by itself. If even that does not fit, it draws the
+board without tracing, so you can still play.
 
 ## Run it yourself
 

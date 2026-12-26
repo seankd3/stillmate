@@ -37,8 +37,10 @@ function geometryTarget() {
 }
 
 export class View extends THREE.EventDispatcher {
-  constructor(stage) {
+  /** @param {{ traced?: boolean }} options without `traced` only the rasterizer draws, which needs far less memory */
+  constructor(stage, { traced = true } = {}) {
     super();
+    this.traced = traced;
     this.stage = stage;
     this.camera = new PhysicalCamera(28, 1, 0.02, 100);
     this.camera.fStop = 9;
@@ -82,6 +84,7 @@ export class View extends THREE.EventDispatcher {
     this.#buildComposite();
     this.#buildPresent();
 
+    if (!this.traced) return;
     const tracer = this.tracer = new WebGPUPathTracer(renderer);
     tracer.renderToCanvas = false;
     tracer.synchronizeRenderSize = false;
@@ -116,7 +119,7 @@ export class View extends THREE.EventDispatcher {
     this.ready = false;
     this.freed = false;
     this.stage.mirror();
-    await this.tracer.setScene(this.stage.traceScene, this.camera);
+    if (this.traced) await this.tracer.setScene(this.stage.traceScene, this.camera);
     this.ready = true;
     this.touch(true);
   }
@@ -125,7 +128,7 @@ export class View extends THREE.EventDispatcher {
     this.room = room;
     this.setBrightness(1);
     this.hasPicture = false;
-    if (this.ready) { this.tracer.updateEnvironment(); this.tracer.updateLights(); }
+    if (this.ready && this.traced) { this.tracer.updateEnvironment(); this.tracer.updateLights(); }
     this.touch(true);
   }
 
@@ -133,6 +136,9 @@ export class View extends THREE.EventDispatcher {
     this.exposure.value.fromArray(this.room.balance).multiplyScalar(this.room.exposure * factor);
     this.presentDirty = true;
   }
+
+  /** Without tracing: the averaged picture is as good as it gets. */
+  get settled() { return !this.moved && this.steadyFrames >= STEADY_FRAMES; }
 
   /** Something moved: carry the last picture until it holds still. */
   touch(piecesMoved = false) {
@@ -160,7 +166,7 @@ export class View extends THREE.EventDispatcher {
     const scale = Math.min(1, Math.sqrt(this.budget / (screen.x * screen.y)));
     const w = Math.round(screen.x * scale), h = Math.round(screen.y * scale);
     for (const t of [this.now, this.then, this.lit.now, this.lit.then, this.picture, this.composed, this.held, this.heldNext, this.marks, this.print]) t.setSize(w, h);
-    this.tracer.setSize(w, h);
+    this.tracer?.setSize(w, h);
     this.occlusion.resolutionScale = scale / 2;
     this.glare.setResolutionScale(scale / 2);
     this.hasPicture = false;
@@ -443,7 +449,7 @@ export class View extends THREE.EventDispatcher {
       this.moved = false;
       this.overlayDirty = true;
     } else if (this.ready && now - this.lastMove > SETTLE_MS) {
-      if (this.traceDirty) {
+      if (this.traceDirty && this.traced) {
         this.traceDirty = false;
         if (this.slow) { this.slow = false; this.budget = Math.max(LEAST_PIXELS, this.budget * 0.7); this.resize(...this.window); return; }
         this.finished = false;
@@ -456,10 +462,12 @@ export class View extends THREE.EventDispatcher {
         this.traceStart = now;
       }
       if (!this.developed && this.steadyFrames < STEADY_FRAMES) this.#settle();
-      // when frames come slowly for other reasons, trace more in each one
-      this.pace += (Math.min(400, now - this.lastFrame) - this.pace) * 0.15;
-      this.tracer.targetFrameTime = Math.min(110, Math.max(26, this.pace * 0.6));
-      if (!this.finished) this.tracer.renderSample();
+      if (this.traced && !this.finished) {
+        // when frames come slowly for other reasons, trace more in each one
+        this.pace += (Math.min(400, now - this.lastFrame) - this.pace) * 0.15;
+        this.tracer.targetFrameTime = Math.min(110, Math.max(26, this.pace * 0.6));
+        this.tracer.renderSample();
+      }
     }
     if (this.fade < 1 && this.developed) {
       this.fade = Math.min(1, this.fade + Math.min(50, now - this.lastFrame) / FADE_MS);
