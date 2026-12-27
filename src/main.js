@@ -1,9 +1,8 @@
-import * as THREE from 'three/webgpu';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Chess } from 'chess.js';
-import { Stage, ROOMS, BOARD_Y, TABLE_Y, squareAt } from './stage.js';
+import { Stage, ROOMS } from './stage.js';
 import { View } from './view.js';
 import { Pieces } from './pieces.js';
+import { Table } from './table.js';
 import { Marks } from './marks.js';
 import { Engine, LEVELS } from './engine.js';
 import * as sound from './sound.js';
@@ -80,7 +79,7 @@ view.addEventListener('full', () => {
   fault(new Error('The graphics card is out of memory. Close other apps that use it, then reload this page.'));
 });
 const { camera, focus } = view;
-let pieces, marks, engine, controls;
+let pieces, marks, engine, table, controls;
 
 // ---------- camera ----------
 const facing = () => (settings.side === 'b' ? -1 : 1);
@@ -90,35 +89,8 @@ const VIEWS = [
   () => ({ eye: [0.46 * facing(), 1.22, 0.62 * facing()], at: [0, 1.035, 0], fov: 28 }),
 ];
 const MENU_VIEW = { eye: [0.34, 1.13, 0.58], at: [-0.085, 1.045, 0.1], fov: 28 };
-let viewIndex = 0, flight = null;
-
-function fly({ eye, at, fov }, ms = 1500) {
-  // a tall window needs a wider lens to keep the whole board
-  const wide = Math.max(1, 1.35 / camera.aspect);
-  const to = { eye: new THREE.Vector3(...eye), at: new THREE.Vector3(...at), fov: 2 * Math.atan(Math.tan(fov * Math.PI / 360) * wide) * 180 / Math.PI };
-  const polar = (e, a) => new THREE.Spherical().setFromVector3(e.clone().sub(a));
-  if (!ms) { camera.position.copy(to.eye); focus.copy(to.at); camera.fov = to.fov; flight = null; aim(); return; }
-  const a = polar(camera.position, focus), b = polar(to.eye, to.at);
-  b.theta = a.theta + Math.atan2(Math.sin(b.theta - a.theta), Math.cos(b.theta - a.theta));
-  flight = { from: { s: a, at: focus.clone(), fov: camera.fov }, to: { s: b, at: to.at, fov: to.fov }, start: performance.now(), ms };
-}
-function aim() {
-  camera.lookAt(focus);
-  camera.updateProjectionMatrix();
-  controls?.update();
-  view.touch();
-}
-function flyFrame(now) {
-  if (!flight) return;
-  const k = Math.min(1, (now - flight.start) / flight.ms);
-  const e = k * k * k * (k * (6 * k - 15) + 10);
-  const { from, to } = flight, mix = THREE.MathUtils.lerp;
-  focus.lerpVectors(from.at, to.at, e);
-  camera.position.setFromSpherical(new THREE.Spherical(mix(from.s.radius, to.s.radius, e), mix(from.s.phi, to.s.phi, e), mix(from.s.theta, to.s.theta, e))).add(focus);
-  camera.fov = mix(from.fov, to.fov, e);
-  if (k === 1) flight = null;
-  aim();
-}
+let viewIndex = 0;
+const fly = (to, ms) => table.fly(to, ms);
 
 function resize() {
   const ratio = Math.min(devicePixelRatio, 2);
@@ -343,26 +315,12 @@ form.onsubmit = (e) => {
 $('#resume').onclick = closeMenu;
 
 // ---------- pointer ----------
-const ray = new THREE.Raycaster();
-const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -BOARD_Y);
-function look(e) {
-  ray.setFromCamera(new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2), camera);
-  const point = ray.ray.intersectPlane(plane, new THREE.Vector3());
-  const meshes = [...pieces.at.values()].map((id) => pieces.meshes.get(id));
-  const hit = ray.intersectObjects(meshes, false)[0]?.object;
-  const onPiece = hit && [...pieces.at].find(([, id]) => pieces.meshes.get(id) === hit)[0];
-  return { point, ground: point && squareAt(point), onPiece };
-}
-/** Tall pieces hide the squares behind them, so a legal target on the ground wins over a piece that cannot be taken. */
-function aimedSquare({ ground, onPiece }) {
-  const legal = (s) => targets.some((t) => t.to === s);
-  if (selected && onPiece !== selected && legal(onPiece)) return onPiece;
-  if (selected && legal(ground)) return ground;
-  // likewise a piece that can move wins over one that only stands in front of it
-  const movable = (s) => s && pieceAt(s)?.color === chess.turn() && chess.moves({ square: s }).length > 0;
-  if (!movable(onPiece) && movable(ground)) return ground;
-  return onPiece ?? ground;
-}
+const look = (e) => table.look(e);
+const aimedSquare = (seen) => table.square(seen, {
+  selected,
+  legal: (s) => targets.some((t) => t.to === s),
+  movable: (s) => s && pieceAt(s)?.color === chess.turn() && chess.moves({ square: s }).length > 0,
+});
 let press = null;
 // in photo mode a click, not a drag, chooses what is sharp
 let shutter = null;
@@ -370,7 +328,7 @@ canvas.addEventListener('pointerdown', (e) => { shutter = [e.clientX, e.clientY]
 canvas.addEventListener('pointerup', (e) => {
   if (!body.classList.contains('photo') || !shutter || Math.hypot(e.clientX - shutter[0], e.clientY - shutter[1]) > 5) return;
   look(e);
-  const hit = ray.intersectObjects(stage.pairs.map(([mesh]) => mesh), false)[0];
+  const hit = table.hit(stage.pairs.map(([mesh]) => mesh));
   if (hit) { view.sharp = hit.point; view.touch(); }
 });
 canvas.addEventListener('pointerdown', (e) => {
@@ -448,11 +406,8 @@ async function main() {
   pieces = new Pieces(stage, view);
   resize();
   addEventListener('resize', resize);
-  controls = new OrbitControls(camera, canvas);
-  controls.target = focus;
-  Object.assign(controls, { enableDamping: true, dampingFactor: 0.09, enablePan: false, minDistance: 0.35, maxDistance: 1.6, minPolarAngle: 0.05, maxPolarAngle: 1.5, rotateSpeed: 0.6, zoomSpeed: 0.7 });
-  controls.addEventListener('change', () => view.touch());
-  controls.addEventListener('start', () => { flight = null; });
+  table = new Table(canvas, view, pieces);
+  controls = table.controls;
 
   if (saved.moves?.length || saved.started) {
     try { for (const m of saved.moves) chess.move(m); started = saved.started && !chess.isGameOver(); } catch { chess = new Chess(); }
@@ -469,8 +424,7 @@ async function main() {
   view.renderer.setAnimationLoop(() => {
     const now = performance.now(), dt = Math.min(0.05, (now - before) / 1000);
     before = now;
-    flyFrame(now);
-    if (!flight) controls.update();
+    table.frame(now);
     pieces.frame(now, dt);
     view.frame();
     if (body.classList.contains('photo')) photoFrame();

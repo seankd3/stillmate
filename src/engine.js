@@ -8,6 +8,12 @@ export const LEVELS = [
   { name: 'Grandmaster', movetime: 2500, skill: 20, slip: 0 },
 ];
 
+/** @returns {{ score: number, mate?: number, line: string[] }} score in hundredths of a pawn, line in UCI form */
+export function readInfo(info) {
+  const [, kind, value] = info.match(/ score (cp|mate) (-?\d+)/), line = info.split(' pv ')[1].split(' ');
+  return kind === 'cp' ? { score: +value, line } : { score: Math.sign(value) * (10000 - Math.abs(value)), mate: +value, line };
+}
+
 export class Engine {
   #waiting = null;
   #queue = Promise.resolve();
@@ -21,6 +27,7 @@ export class Engine {
 
   #read(line) {
     const w = this.#waiting;
+    if (/ score .* pv /.test(line) && !/bound/.test(line)) this.found = line;
     if (!w || !line.startsWith(w.until)) return;
     this.#waiting = null;
     w.resolve(line);
@@ -39,9 +46,14 @@ export class Engine {
       this.worker.postMessage(`setoption name Skill Level value ${skill}`);
       await this.#ask('isready', 'readyok');
       this.worker.postMessage(`position fen ${fen}`);
-      const line = await this.#ask(movetime ? `go movetime ${movetime}` : `go depth ${depth}`, 'bestmove');
+      const line = await this.#ask(`go${depth ? ` depth ${depth}` : ''}${movetime ? ` movetime ${movetime}` : ''}`, 'bestmove');
       return line.split(' ')[1];
     });
+  }
+
+  /** What full strength thinks of a position: the score for the side to move, and the moves it expects. */
+  analyse(fen, limits) {
+    return this.search(fen, { skill: 20, ...limits }).then(() => readInfo(this.found));
   }
 
   stop() { this.worker.postMessage('stop'); }
