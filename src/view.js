@@ -4,6 +4,9 @@
 // moves there is no time to trace, so the last traced picture is carried along. Every surface point is looked up where it
 // was in that picture and its light is corrected by how much the rasterized light changed there. Surfaces the picture
 // never saw use the rasterized light directly.
+//
+// After a move most of the board looks as it did. Where nothing changed, the finished picture stays on screen and only the
+// rest starts over, until the new picture is as finished as the old one and replaces it everywhere.
 import * as THREE from 'three/webgpu';
 import {
   Fn, If, abs, clamp, distance, exp, float, max, mix, mrt, normalView, output, positionLocal, renderOutput, smoothstep, texture,
@@ -19,6 +22,7 @@ import { initUNetFromURL } from 'oidn-webgpu';
 
 // Samples per pixel at which a finished picture is shown, and the denoiser network that suits each
 const LADDER = [[8, 'fast'], [32, 'fast'], [128, 'fine'], [512, 'fine']];
+const FULL = LADDER.at(-1)[0];
 const SETTLE_MS = 90;
 const FADE_MS = 420;
 const STEADY_FRAMES = 24; // shifted frames averaged while the first traced picture is on its way
@@ -82,6 +86,7 @@ export class View extends THREE.EventDispatcher {
     renderer.shadowMap.type = THREE.PCFShadowMap;
     this.#buildRaster();
     this.#buildComposite();
+    if (this.traced) this.#buildMerge();
     this.#buildPresent();
 
     if (!this.traced) return;
@@ -165,11 +170,12 @@ export class View extends THREE.EventDispatcher {
     const screen = renderer.getDrawingBufferSize(new THREE.Vector2());
     const scale = Math.min(1, Math.sqrt(this.budget / (screen.x * screen.y)));
     const w = Math.round(screen.x * scale), h = Math.round(screen.y * scale);
-    for (const t of [this.now, this.then, this.lit.now, this.lit.then, this.picture, this.composed, this.held, this.heldNext, this.marks, this.print]) t.setSize(w, h);
+    for (const t of [this.now, this.then, this.lit.now, this.lit.then, this.picture, this.composed, this.held, this.heldNext, this.marks, this.print, ...(this.traced ? [this.fresh, this.kept] : [])]) t.setSize(w, h);
     this.tracer?.setSize(w, h);
     this.occlusion.resolutionScale = scale / 2;
     this.glare.setResolutionScale(scale / 2);
-    this.hasPicture = false;
+    if (w !== this.size?.[0] || h !== this.size[1]) this.hasPicture = false;
+    this.size = [w, h];
     this.overlayDirty = true;
     this.touch();
   }
@@ -243,13 +249,14 @@ export class View extends THREE.EventDispatcher {
     const picture = texture(this.picture.texture);
     const u = this.reproject = {
       inverse: uniform(new THREE.Matrix4()), then: uniform(new THREE.Matrix4()), eye: uniform(new THREE.Vector3()),
-      eyeThen: uniform(new THREE.Vector3()), has: uniform(0), spread: uniform(new THREE.Vector2()), beside: uniform(new THREE.Vector2()), shift: uniform(new THREE.Vector2()),
+      eyeThen: uniform(new THREE.Vector3()), has: uniform(0), spread: uniform(new THREE.Vector2()), beside: uniform(new THREE.Vector2()), shift: uniform(new THREE.Vector2()), still: uniform(0),
     };
     const quad = this.compose = new THREE.QuadMesh(new THREE.NodeMaterial());
     quad.material.fragmentNode = Fn(() => {
       const at = uv();
       const current = lit.sample(at).rgb;
       const result = current.toVar();
+      const samples = float(0).toVar(); // behind each point that looks just as it did in the picture
       const spread = u.spread;
       const isRoom = depth.sample(at).r.greaterThanEqual(1);
       const far = u.inverse.mul(vec4(at.x.mul(2).sub(1), float(1).sub(at.y.mul(2)), 1, 1));
@@ -291,10 +298,46 @@ export class View extends THREE.EventDispatcher {
         });
         const ratio = clamp(current.add(0.004).div(litThen.sample(from).rgb.add(0.004)), 0.15, 4);
         result.assign(mix(isRoom.select(current, filled), picture.sample(from).rgb.mul(isRoom.select(vec3(1), ratio)), trust));
+        const lightChange = isRoom.select(vec3(0), abs(ratio.sub(1)));
+        const same = float(1).sub(smoothstep(0.01, 0.05, max(lightChange.r, max(lightChange.g, lightChange.b))));
+        const inPlace = distance(from.div(spread), at.div(spread)).lessThan(0.3).select(float(1), float(0));
+        samples.assign(picture.sample(at).a.mul(trust, same, inPlace, u.still));
       });
-      return vec4(result, 1);
+      return vec4(result, samples);
     })();
   }
+
+  /** Joins a new picture with what still holds of the one before it. Alpha counts the samples behind each pixel. */
+  #buildMerge() {
+    this.fresh = halfTarget();
+    this.kept = halfTarget();
+    const u = this.merge = { samples: uniform(0), quad: new THREE.QuadMesh(new THREE.NodeMaterial()) };
+    const fresh = texture(this.fresh.texture), kept = texture(this.kept.texture);
+    u.quad.material.fragmentNode = Fn(() => {
+      const at = uv();
+      const now = fresh.sample(at).rgb, before = kept.sample(at);
+      // Reflections and bounced light change where the rasterizer sees nothing. Those show as a difference between the two
+      // pictures over an area, while noise averages out.
+      const differs = (radius, low, high) => {
+        const a = vec3(0).toVar(), b = vec3(0).toVar();
+        for (let i = 0; i < 9; i++) {
+          const r = radius * Math.sqrt(i / 8), t = i * 2.39996;
+          const tap = at.add(vec2(Math.cos(t) * r, Math.sin(t) * r).mul(this.reproject.spread));
+          a.addAssign(fresh.sample(tap).rgb);
+          b.addAssign(kept.sample(tap).rgb);
+        }
+        const change = abs(a.sub(b)).div(max(a, b).add(0.05));
+        return smoothstep(low, high, max(change.r, max(change.g, change.b)));
+      };
+      const agree = float(1).sub(differs(2.5, 0.08, 0.2)).mul(float(1).sub(differs(12, 0.03, 0.08)));
+      const old = before.a.mul(agree);
+      const share = old.div(old.add(u.samples)).mul(float(1).sub(u.samples.div(FULL)));
+      return vec4(mix(now, before.rgb, share), mix(u.samples, before.a, share));
+    })();
+  }
+
+  /** Everything that decides how the scene lands on the picture, to tell whether the camera held still. */
+  #pose() { const { camera } = this; return [...camera.matrixWorld.elements, ...camera.projectionMatrix.elements, camera.fStop, camera.focusDistance].join(); }
 
   #buildPresent() {
     this.exposure = uniform(new THREE.Vector3(1, 1, 1)); // with white balance
@@ -362,14 +405,24 @@ export class View extends THREE.EventDispatcher {
     if (this.moved || this.traceDirty) return;
     const { renderer, stage, camera, reproject } = this;
     this.#keep(this.fadeNode.value);
-    this.tracer.renderTo(this.picture);
+    this.tracer.renderTo(this.fresh);
     if (this.rung === 0) {
+      // sort out what still holds before the old picture is replaced
+      const pose = this.#pose();
+      reproject.still.value = this.hasPicture && pose === this.pose ? 1 : 0;
+      this.pose = pose;
+      this.#drawRaster('now');
+      this.#compose(this.kept);
       for (const [source] of stage.pairs) (source.userData.was ??= new THREE.Matrix4()).copy(source.matrixWorld);
       this.#drawRaster('then');
       this.#drawRaster('now');
       reproject.then.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       reproject.eyeThen.value.copy(camera.position);
     }
+    this.merge.samples.value = LADDER[this.rung][0];
+    renderer.setRenderTarget(this.picture);
+    this.merge.quad.render(renderer);
+    renderer.setRenderTarget(null);
     reproject.has.value = 1;
     this.hasPicture = true;
     this.#compose();
@@ -383,7 +436,7 @@ export class View extends THREE.EventDispatcher {
     else this.finished = true;
   }
 
-  #compose() {
+  #compose(target = this.composed) {
     const { renderer, reproject } = this;
     const camera = this.steady ?? this.camera;
     if (!this.hasPicture) reproject.has.value = 0;
@@ -392,7 +445,7 @@ export class View extends THREE.EventDispatcher {
     reproject.spread.value.copy(this.texel.value).multiplyScalar(this.now.height / 1080);
     // whole pixels: a step that lands between two of them picks either one, and specks appear along edges
     reproject.beside.value.copy(this.texel.value).multiplyScalar(Math.max(1, Math.round(2.6 * this.now.height / 1080)));
-    renderer.setRenderTarget(this.composed);
+    renderer.setRenderTarget(target);
     this.compose.render(renderer);
     renderer.setRenderTarget(null);
     this.presentDirty = true;
