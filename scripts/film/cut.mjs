@@ -1,6 +1,7 @@
 // Puts words and sound on drawn frames and writes an mp4.
 //   node scripts/film/cut.mjs free-pawn shots/films/free-pawn free-pawn.mp4
-//   node scripts/film/cut.mjs free-pawn shots/films/free-pawn stills.jpg     one picture per shot on a sheet
+//   node scripts/film/cut.mjs free-pawn shots/films/free-pawn stills.jpg     one picture per shot on a sheet, or the ones
+//                                                                         asked for: 5:8 is shot 5, 8 frames in
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -9,7 +10,7 @@ import { extname, join, resolve } from 'node:path';
 import { chromium } from 'playwright-core';
 import { FPS } from './timing.js';
 
-const [, , id, from, to] = process.argv, { WIDTH = 1080, HEIGHT = 1920 } = process.env, site = resolve(from, 'cut');
+const [, , id, from, to, ...asked] = process.argv, { WIDTH = 1080, HEIGHT = 1920 } = process.env, site = resolve(from, 'cut');
 const built = spawnSync('npx', ['vite', 'build', '-c', 'scripts/film/config.js'], { env: { ...process.env, OUT: site }, encoding: 'utf8' });
 if (built.status) throw new Error(built.stderr);
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.woff2': 'font/woff2' };
@@ -28,7 +29,7 @@ try {
   const frames = await page.evaluate(([i, w, h]) => cut.open(i, w, h), [id, +WIDTH, +HEIGHT]);
   const draw = async (f) => { const url = await page.evaluate((n) => cut.frame(n), f); return url && Buffer.from(url.split(',')[1], 'base64'); };
   if (to.endsWith('.jpg')) {
-    const at = await page.evaluate(() => cut.shots.map((s) => s.start + s.motion + Math.round(s.hold / 2)));
+    const at = await page.evaluate((asked) => (asked.length ? asked.map((a) => a.split(':').map(Number)).map(([i, n]) => cut.shots[i].start + n) : cut.shots.map((s) => s.start + s.motion + Math.round(s.hold / 2))), asked);
     const ff = spawn('ffmpeg', ['-y', '-v', 'error', '-f', 'image2pipe', '-c:v', 'mjpeg', '-i', '-', '-vf', `scale=360:-1,tile=5x${Math.ceil(at.length / 5)}:padding=6`, '-frames:v', '1', '-q:v', '3', to], { stdio: ['pipe', 'inherit', 'inherit'] });
     for (const f of at) ff.stdin.write(await draw(f));
     ff.stdin.end();
