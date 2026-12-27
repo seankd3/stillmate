@@ -63,8 +63,21 @@ Where things are:
 - `npm test` checks the coach and that every lesson move is legal. `npm run check-lessons` checks the advice against Stockfish.
 - `npm run read-coach` prints what the coach says about moves real people played, so you can read it over.
 - `node scripts/make-book.mjs` counts those moves into `public/people.json`. The comment at the top says how.
-- `npm run narration` prints the lesson as a script for someone to read aloud.
 - `node scripts/drive-lesson.mjs` and `node scripts/drive-coach.mjs` use the page in a real browser.
+
+## Chesslop
+
+Chesslop is a series of vertical shorts. A short is data in `films`: one short line of text per shot, and what the board
+does with it. No voice, one idea, under 40 seconds, and the end leads back into the start. Drawing needs a graphics card and
+ffmpeg.
+
+```bash
+node scripts/film/draw.mjs free-pawn shots/films/free-pawn            # draws every frame, and carries on if it stops
+node scripts/film/cut.mjs free-pawn shots/films/free-pawn out.mp4     # adds the words and the sound of the pieces
+```
+
+`ONLY=held HELD=32` draws just the still pictures, and `cut.mjs` ending in `.jpg` puts them on one sheet, for a quick look.
+`npm test` checks the moves and that every line can be read in time.
 
 ## Credits
 
